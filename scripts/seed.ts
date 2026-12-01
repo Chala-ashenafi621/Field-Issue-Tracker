@@ -1,4 +1,4 @@
-import { runSeed } from '../backend/src/seeders/seedData.js';
+import { runSeed } from '../src/seeders/seedData.js';
 
 runSeed()
   .then(() => {

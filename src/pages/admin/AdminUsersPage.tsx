@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { RoleBadge } from '../../components/ui/Badge';
 import { useAuth } from '../../context/AuthContext';
 import { useSync } from '../../context/SyncContext';
+import { useDebounce } from '../../hooks/useDebounce';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { getApiErrorMessage, usersApi } from '../../services/api';
 import { ROLES, type UserProfile, type UserRole } from '../../types';
@@ -22,6 +23,7 @@ export function AdminUsersPage({
   const { connectivity } = useSync();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 250);
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
@@ -45,7 +47,7 @@ export function AdminUsersPage({
     usersApi
       .list({
         role: roleFilter,
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         limit: 50,
       })
       .then((res) => setUsers(res.items))
@@ -54,7 +56,7 @@ export function AdminUsersPage({
 
   useEffect(() => {
     loadUsers();
-  }, [connectivity, roleFilter, search]);
+  }, [connectivity, roleFilter, debouncedSearch]);
 
   const onCreateUser = async (values: CreateUserFormValues) => {
     setError(null);

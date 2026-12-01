@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "sourceMap": true
+  },
+  "include": [
+    "src/app.ts",
+    "src/server.ts",
+    "src/config/**/*",
+    "src/constants/**/*",
+    "src/controllers/**/*",
+    "src/middleware/**/*",
+    "src/models/**/*",
+    "src/repositories/**/*",
+    "src/routes/*.routes.ts",
+    "src/seeders/**/*",
+    "src/services/*.service.ts",
+    "src/types/express.d.ts",
+    "src/utils/errors.ts",
+    "src/utils/response.ts",
+    "src/utils/sanitize.ts",
+    "src/validators/**/*"
+  ],
+  "exclude": ["node_modules", "dist", "tests"]
+}

@@ -34,41 +34,47 @@ Field technicians inspecting rural or remote public infrastructure frequently op
 Detailed architecture diagrams and design rationale are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## 6. Folder Structure
+All frontend and backend modules live together inside one root directory organized by functionality (no separate `frontend/` or `backend/` folders):
+
 ```text
 offline-field-issue-tracker/
-├── frontend/
-│   ├── public/               # manifest.json, service-worker.js, icons/
-│   ├── src/
-│   │   ├── components/       # common, dashboard, layout, reports, synchronization, ui
-│   │   ├── pages/            # auth, worker, coordinator, admin, common
-│   │   ├── layouts/          # DashboardLayout
-│   │   ├── context/          # AuthContext, SyncContext, ThemeContext
-│   │   ├── database/         # Dexie IndexedDB schema & offline reportStore
-│   │   ├── sync/             # connectivity probe & syncEngine
-│   │   ├── services/         # Axios API client & response normalizers
-│   │   ├── routes/           # ProtectedRoute & role redirects
-│   │   ├── validation/       # Zod form schemas
-│   │   └── types/            # Shared frontend TypeScript models
-│   └── tests/                # Frontend & offline sync tests
-├── backend/
-│   ├── src/
-│   │   ├── config/           # env & MongoDB connection + optional transaction helper
-│   │   ├── constants/        # Roles, categories, priorities, workflow transitions
-│   │   ├── models/           # User, Report, Activity, SyncLog
-│   │   ├── repositories/     # Mongoose data access layer
-│   │   ├── services/         # Auth, User, Report, Sync, Activity, Dashboard logic
-│   │   ├── controllers/      # Express HTTP controllers
-│   │   ├── routes/           # Modular REST API routers
-│   │   ├── middleware/       # JWT auth, RBAC, Zod validation, centralized error handler
-│   │   ├── validators/       # Zod request schemas
-│   │   ├── seeders/          # Environment-configured development seeder
-│   │   └── utils/            # Sanitization, response envelope, AppError helpers
-│   └── tests/                # Supertest + MongoDB integration & security tests
-├── docs/                     # Technical documentation
+├── public/                   # manifest.json, service-worker.js, icons/
+├── src/
+│   ├── components/           # React UI components (common, dashboard, layout, reports, synchronization, ui)
+│   ├── pages/                # React pages (auth, common, worker, coordinator, admin)
+│   ├── layouts/              # DashboardLayout
+│   ├── hooks/                # Custom React hooks (useDebounce)
+│   ├── context/              # AuthContext, SyncContext, ThemeContext
+│   ├── database/             # Dexie IndexedDB schema & offline reportStore
+│   ├── sync/                 # Connectivity probe & automatic syncEngine
+│   ├── validation/           # Client Zod form schemas
+│   ├── config/               # Environment & MongoDB connection + transaction helper
+│   ├── constants/            # Shared roles, categories, priorities, workflow transitions
+│   ├── models/               # Mongoose models (User, Report, Activity, SyncLog)
+│   ├── repositories/         # MongoDB data access layer
+│   ├── services/             # Application services (api.ts + auth/user/report/sync/activity/dashboard)
+│   ├── controllers/          # Express API controllers
+│   ├── routes/               # Express API routes + ProtectedRoute.tsx
+│   ├── middleware/           # JWT auth, RBAC, Zod validation, centralized error handler
+│   ├── validators/           # Express Zod request validators
+│   ├── seeders/              # Environment-configured development seeder
+│   ├── types/                # Shared TypeScript interfaces & Express declarations
+│   ├── utils/                # Formatting, sanitization, errors, response helpers
+│   ├── app.ts                # Express app (API routes + production Vite static serving)
+│   ├── server.ts             # Express server entrypoint
+│   ├── App.tsx               # React router & providers
+│   └── main.tsx              # React entrypoint & Service Worker registration
+├── tests/                    # Unified Vitest suite (API, security, UI, IndexedDB sync)
 ├── scripts/                  # seed.ts entrypoint
+├── docs/                     # Technical documentation
+├── index.html
+├── package.json              # Single root package.json
+├── tsconfig.json
+├── tsconfig.server.json
+├── vite.config.ts
+├── vitest.config.ts
 ├── .env.example
 ├── .gitignore
-├── package.json              # Root npm workspaces & unified scripts
 └── README.md
 ```
 
@@ -117,28 +123,22 @@ See [.env.example](.env.example) for all variables (`PORT`, `MONGODB_URI`, `JWT_
    ```
 3. To create the initial Administrator in production without running the development seeder, provision the user via a one-off secure script or administrative setup with `ALLOW_SEED=false` and a strong `JWT_SECRET`.
 
-## 11. Running Frontend & Backend
+## 11. Running Development & Production Builds
 ```bash
-# Start both backend (port 5000) and frontend (port 5173) concurrently
+# Start both Express backend (port 5000) and Vite frontend (port 5173) together
 npm run dev
 
-# Or run individually
-npm run dev:backend
-npm run dev:frontend
-
-# Production build & typecheck
+# Typecheck & build production server + frontend bundle into dist/
 npm run lint
 npm run build
+
+# Start production Express server (serves both /api/* and built frontend dist/public/)
+npm start
 ```
 
 ## 12. Running Automated Tests
 ```bash
-# Run all backend and frontend tests
 npm run test
-
-# Or run workspace suites individually
-npm run test:backend
-npm run test:frontend
 ```
 See [docs/TESTING.md](docs/TESTING.md) for full test coverage details.
 

@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": [
+    "src/App.tsx",
+    "src/main.tsx",
+    "src/vite-env.d.ts",
+    "src/components/**/*",
+    "src/pages/**/*",
+    "src/layouts/**/*",
+    "src/hooks/**/*",
+    "src/context/**/*",
+    "src/database/**/*",
+    "src/sync/**/*",
+    "src/services/api.ts",
+    "src/routes/ProtectedRoute.tsx",
+    "src/types/index.ts",
+    "src/utils/format.ts",
+    "src/validation/**/*",
+    "tests/auth-and-navigation.test.tsx",
+    "tests/offline-sync.test.ts",
+    "tests/report-ui.test.tsx",
+    "tests/setup.ts"
+  ]
+}
