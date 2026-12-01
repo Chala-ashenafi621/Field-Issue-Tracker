@@ -89,12 +89,15 @@ export interface StatusHistoryEntry {
 export interface ReportRecord {
   localId: string;
   serverId?: string;
+  title: string;
   category: ReportCategory;
   description: string;
   location: string;
   priority: ReportPriority;
   status: ReportStatus;
   syncStatus: SyncStatus;
+  photoDataUrl?: string;
+  photoName?: string;
   reportedAt: string;
   createdById: string;
   createdByName: string;

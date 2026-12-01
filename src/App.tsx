@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import { SyncProvider } from './context/SyncContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AdminActivitiesPage } from './pages/admin/AdminActivitiesPage';
+import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminHealthPage } from './pages/admin/AdminHealthPage';
 import { AdminReportsPage } from './pages/admin/AdminReportsPage';
@@ -18,6 +19,7 @@ import { UnauthorizedPage } from './pages/auth/UnauthorizedPage';
 import { ProfilePage } from './pages/common/ProfilePage';
 import { SettingsPage } from './pages/common/SettingsPage';
 import { CoordinatorActivitiesPage } from './pages/coordinator/CoordinatorActivitiesPage';
+import { CoordinatorAnalyticsPage } from './pages/coordinator/CoordinatorAnalyticsPage';
 import { CoordinatorDashboardPage } from './pages/coordinator/CoordinatorDashboardPage';
 import { CoordinatorReportsPage } from './pages/coordinator/CoordinatorReportsPage';
 import { CoordinatorTeamPage } from './pages/coordinator/CoordinatorTeamPage';
@@ -25,6 +27,7 @@ import { LandingPage } from './pages/public/LandingPage';
 import { WorkerActivitiesPage } from './pages/worker/WorkerActivitiesPage';
 import { WorkerCreateReportPage } from './pages/worker/WorkerCreateReportPage';
 import { WorkerDashboardPage } from './pages/worker/WorkerDashboardPage';
+import { WorkerNotificationsPage } from './pages/worker/WorkerNotificationsPage';
 import { WorkerReportsPage } from './pages/worker/WorkerReportsPage';
 import { WorkerSyncPage } from './pages/worker/WorkerSyncPage';
 import { ProtectedRoute } from './routes/ProtectedRoute';
@@ -35,6 +38,8 @@ export function AppRoutes() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/register/worker" element={<RegisterPage defaultRole="FIELD_WORKER" />} />
+      <Route path="/register/coordinator" element={<RegisterPage defaultRole="COORDINATOR" />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/unauthorized" element={<UnauthorizedPage />} />
@@ -90,6 +95,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/worker/notifications"
+        element={
+          <ProtectedRoute allowedRoles={['FIELD_WORKER']}>
+            <WorkerNotificationsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/worker/activities"
         element={
           <ProtectedRoute allowedRoles={['FIELD_WORKER']}>
@@ -127,7 +140,18 @@ export function AppRoutes() {
         path="/coordinator/team"
         element={
           <ProtectedRoute allowedRoles={['COORDINATOR']}>
-            <CoordinatorTeamPage />
+            <CoordinatorTeamPage title="My Team" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/coordinator/approvals"
+        element={
+          <ProtectedRoute allowedRoles={['COORDINATOR']}>
+            <CoordinatorTeamPage
+              initialStatusFilter="PENDING_APPROVAL"
+              title="Worker Approvals"
+            />
           </ProtectedRoute>
         }
       />
@@ -151,7 +175,7 @@ export function AppRoutes() {
         path="/coordinator/assigned"
         element={
           <ProtectedRoute allowedRoles={['COORDINATOR']}>
-            <CoordinatorReportsPage statusFilter="Assigned" title="Assigned Reports" />
+            <CoordinatorReportsPage statusFilter="Assigned" title="Assignments" />
           </ProtectedRoute>
         }
       />
@@ -176,6 +200,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['COORDINATOR']}>
             <CoordinatorReportsPage statusFilter="Rejected" title="Rejected Reports" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/coordinator/analytics"
+        element={
+          <ProtectedRoute allowedRoles={['COORDINATOR']}>
+            <CoordinatorAnalyticsPage />
           </ProtectedRoute>
         }
       />
@@ -222,10 +254,21 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/admin/approvals"
+        element={
+          <ProtectedRoute allowedRoles={['ADMIN']}>
+            <AdminUsersPage
+              initialStatusFilter="PENDING_APPROVAL"
+              title="Account Approvals"
+            />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/admin/workers"
         element={
           <ProtectedRoute allowedRoles={['ADMIN']}>
-            <AdminUsersPage roleFilter="FIELD_WORKER" title="Field Workers" />
+            <AdminUsersPage roleFilter="FIELD_WORKER" title="Worker Management" />
           </ProtectedRoute>
         }
       />
@@ -233,7 +276,7 @@ export function AppRoutes() {
         path="/admin/coordinators"
         element={
           <ProtectedRoute allowedRoles={['ADMIN']}>
-            <AdminUsersPage roleFilter="COORDINATOR" title="Coordinators" />
+            <AdminUsersPage roleFilter="COORDINATOR" title="Coordinator Management" />
           </ProtectedRoute>
         }
       />
@@ -242,6 +285,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['ADMIN']}>
             <AdminReportsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/analytics"
+        element={
+          <ProtectedRoute allowedRoles={['ADMIN']}>
+            <AdminAnalyticsPage />
           </ProtectedRoute>
         }
       />

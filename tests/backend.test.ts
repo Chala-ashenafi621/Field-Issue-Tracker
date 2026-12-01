@@ -139,13 +139,18 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     const localId = crypto.randomUUID();
     const create1 = await workerAgent.post('/api/reports').send({
       localId,
+      title: 'North Gate Main Pipeline Rupture',
       category: 'Water Supply',
       description: 'Broken main pipeline near north reservoir gate',
       location: 'North Gate Zone',
       priority: 'Critical',
       status: 'Submitted',
+      photoDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      photoName: 'pipeline.png',
     });
     expect(create1.status).toBe(201);
+    expect(create1.body.data.title).toBe('North Gate Main Pipeline Rupture');
+    expect(create1.body.data.photoName).toBe('pipeline.png');
 
     const create2 = await workerAgent.post('/api/reports').send({
       localId,

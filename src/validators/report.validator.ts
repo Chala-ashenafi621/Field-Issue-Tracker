@@ -7,21 +7,32 @@ import {
 
 const objectIdRegex = /^[a-f\d]{24}$/i;
 
+const photoDataUrlSchema = z
+  .string()
+  .max(450000, 'Compressed photo must be under 450KB')
+  .refine((val) => val.startsWith('data:image/'), 'Attachment must be a valid image data URL');
+
 export const createReportSchema = z.object({
   localId: z.string().uuid('localId must be a valid UUID').optional(),
+  title: z.string().trim().min(3, 'Title must be at least 3 characters').max(160).optional(),
   category: z.enum(REPORT_CATEGORIES),
   description: z.string().trim().min(5, 'Description must be at least 5 characters').max(3000),
   location: z.string().trim().min(2, 'Location is required').max(300),
   priority: z.enum(REPORT_PRIORITIES).default('Medium'),
   status: z.enum(['Draft', 'Submitted']).default('Draft'),
+  photoDataUrl: photoDataUrlSchema.optional(),
+  photoName: z.string().trim().max(180).optional(),
   reportedAt: z.coerce.date().optional(),
 });
 
 export const updateReportSchema = z.object({
+  title: z.string().trim().min(3).max(160).optional(),
   category: z.enum(REPORT_CATEGORIES).optional(),
   description: z.string().trim().min(5).max(3000).optional(),
   location: z.string().trim().min(2).max(300).optional(),
   priority: z.enum(REPORT_PRIORITIES).optional(),
+  photoDataUrl: photoDataUrlSchema.optional(),
+  photoName: z.string().trim().max(180).optional(),
   reportedAt: z.coerce.date().optional(),
   version: z.coerce.number().int().min(1).optional(),
   resubmit: z.boolean().optional(),

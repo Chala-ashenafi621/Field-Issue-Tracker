@@ -18,11 +18,14 @@ export interface IStatusHistoryEntry {
 
 export interface IReport {
   localId: string;
+  title: string;
   category: ReportCategory;
   description: string;
   location: string;
   priority: ReportPriority;
   status: ReportStatus;
+  photoDataUrl?: string;
+  photoName?: string;
   reportedAt: Date;
   createdBy: mongoose.Types.ObjectId;
   assignedTo?: mongoose.Types.ObjectId | null;
@@ -79,6 +82,13 @@ const reportSchema = new Schema<ReportDocument>(
       unique: true,
       trim: true,
     },
+    title: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 3,
+      maxlength: 160,
+    },
     category: {
       type: String,
       enum: REPORT_CATEGORIES,
@@ -112,6 +122,15 @@ const reportSchema = new Schema<ReportDocument>(
       required: true,
       default: 'Draft',
       index: true,
+    },
+    photoDataUrl: {
+      type: String,
+      maxlength: 450000,
+    },
+    photoName: {
+      type: String,
+      trim: true,
+      maxlength: 180,
     },
     reportedAt: {
       type: Date,

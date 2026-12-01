@@ -3,12 +3,12 @@ import { env } from '../config/env.js';
 import { authService } from '../services/auth.service.js';
 import { sendSuccess } from '../utils/response.js';
 
-function getCookieOptions() {
+function getCookieOptions(rememberMe = true) {
   return {
     httpOnly: true,
     sameSite: 'lax' as const,
     secure: env.cookieSecure,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    ...(rememberMe ? { maxAge: 7 * 24 * 60 * 60 * 1000 } : {}),
     path: '/',
   };
 }
@@ -39,8 +39,8 @@ export const authController = {
 
   async login(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { user, token } = await authService.login(req.body);
-      res.cookie(env.cookieName, token, getCookieOptions());
+      const { user, token, rememberMe } = await authService.login(req.body);
+      res.cookie(env.cookieName, token, getCookieOptions(rememberMe));
       sendSuccess(
         res,
         { user, offlineSessionTtlHours: env.offlineSessionTtlHours },

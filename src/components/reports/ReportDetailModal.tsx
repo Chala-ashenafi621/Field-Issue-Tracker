@@ -129,13 +129,16 @@ export function ReportDetailModal({ report, onClose, onUpdated }: ReportDetailMo
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                {report.category}
+                {report.title || report.category}
               </h2>
               <StatusBadge status={report.status} />
               <PriorityBadge priority={report.priority} />
               <SyncBadge syncStatus={report.syncStatus} />
             </div>
-            <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs font-medium text-brand-600 dark:text-blue-400">
+              {report.category}
+            </p>
+            <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400">
               Local UUID: {report.localId} {report.serverId ? `• Server ID: ${report.serverId}` : ''} • v
               {report.version}
             </p>
@@ -226,6 +229,19 @@ export function ReportDetailModal({ report, onClose, onUpdated }: ReportDetailMo
                 {report.description}
               </p>
             </div>
+
+            {report.photoDataUrl && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Attached Field Photo {report.photoName ? `(${report.photoName})` : ''}
+                </p>
+                <img
+                  src={report.photoDataUrl}
+                  alt={report.photoName || 'Attached issue evidence'}
+                  className="mt-2 max-h-72 w-auto rounded-xl border border-slate-200 object-contain dark:border-slate-700"
+                />
+              </div>
+            )}
 
             {report.rejectionReason && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">

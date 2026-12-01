@@ -34,6 +34,7 @@ export const registerSchema = z
 export const loginSchema = z.object({
   email: z.string().trim().email('Valid email address is required'),
   password: z.string().min(1, 'Password is required'),
+  rememberMe: z.boolean().optional().default(true),
 });
 
 export const forgotPasswordSchema = z.object({

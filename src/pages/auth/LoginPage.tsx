@@ -1,5 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Clock, HardDrive, Lock, Mail, ShieldAlert } from 'lucide-react';
+import {
+  AlertCircle,
+  Clock,
+  Eye,
+  EyeOff,
+  HardDrive,
+  Lock,
+  Mail,
+  ShieldAlert,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
@@ -17,6 +26,7 @@ export function LoginPage() {
   const { user, login } = useAuth();
   const { connectivity } = useSync();
   const navigate = useNavigate();
+  const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [accountFeedback, setAccountFeedback] = useState<{
     status: AccountStatus;
@@ -29,6 +39,9 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginFormSchema),
+    defaultValues: {
+      rememberMe: true,
+    },
   });
 
   if (user) {
@@ -42,7 +55,7 @@ export function LoginPage() {
     setServerError(null);
     setAccountFeedback(null);
     try {
-      const authenticated = await login(values.email, values.password);
+      const authenticated = await login(values.email, values.password, values.rememberMe);
       if (authenticated.mustChangePassword) {
         navigate('/change-initial-password', { replace: true });
       } else {
@@ -65,7 +78,7 @@ export function LoginPage() {
       <FadeSlideUp className="mx-auto w-full max-w-md">
         <div className="mb-6 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-navy-900 font-bold text-white shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-navy-900 via-brand-600 to-indigo-600 font-bold text-white shadow-sm">
               FT
             </div>
             <div>
@@ -172,18 +185,37 @@ export function LoginPage() {
                 <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
                   id="password"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   placeholder="Enter your password"
                   {...register('password')}
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-10 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-2 rounded p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
               {errors.password && (
                 <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
                   {errors.password.message}
                 </p>
               )}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <input
+                  type="checkbox"
+                  {...register('rememberMe')}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                />
+                <span>Remember me for 7 days (HTTP-only session)</span>
+              </label>
             </div>
 
             <button
@@ -195,14 +227,23 @@ export function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 border-t border-slate-200 pt-5 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
-            Need an account?{' '}
-            <Link
-              to="/register"
-              className="font-semibold text-brand-600 hover:text-brand-700 dark:text-blue-400"
-            >
-              Register as Field Worker or Coordinator
-            </Link>
+          <div className="mt-6 space-y-2 border-t border-slate-200 pt-5 text-center text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+            <p>Need to register a new account?</p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link
+                to="/register/worker"
+                className="font-semibold text-brand-600 hover:underline dark:text-blue-400"
+              >
+                Field Worker Registration
+              </Link>
+              <span>•</span>
+              <Link
+                to="/register/coordinator"
+                className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Coordinator Registration
+              </Link>
+            </div>
           </div>
         </div>
       </FadeSlideUp>

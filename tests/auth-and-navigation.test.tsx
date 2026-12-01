@@ -5,10 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { getNavForRole } from '../src/components/layout/Sidebar';
 import { LoginPage } from '../src/pages/auth/LoginPage';
 import { RegisterPage } from '../src/pages/auth/RegisterPage';
-import { authApi } from '../src/services/api';
+import { LandingPage } from '../src/pages/public/LandingPage';
+import { authApi, dashboardApi } from '../src/services/api';
 
 const mockUseAuth = vi.fn();
 const mockUseSync = vi.fn();
+const mockUseTheme = vi.fn();
 
 vi.mock('../src/context/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
@@ -18,8 +20,37 @@ vi.mock('../src/context/SyncContext', () => ({
   useSync: () => mockUseSync(),
 }));
 
-describe('Authentication Forms & Role Navigation', () => {
-  it('validates login form inputs and renders Forgot Password link', async () => {
+vi.mock('../src/context/ThemeContext', () => ({
+  useTheme: () => mockUseTheme(),
+}));
+
+describe('Landing Page, Authentication Forms & Role Navigation', () => {
+  it('renders FieldTrack landing page hero, 8 features, and navigation actions', async () => {
+    vi.spyOn(dashboardApi, 'getHealth').mockResolvedValue({
+      status: 'ok',
+      uptimeSeconds: 10,
+      database: 'connected',
+      timestamp: new Date().toISOString(),
+    });
+    mockUseAuth.mockReturnValue({ user: null, loading: false });
+    mockUseSync.mockReturnValue({ connectivity: 'online', checkConnection: vi.fn() });
+    mockUseTheme.mockReturnValue({ theme: 'light', toggleTheme: vi.fn() });
+
+    render(
+      <MemoryRouter>
+        <LandingPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/field issues\./i)).toBeInTheDocument();
+    expect(screen.getByText(/reported, tracked, resolved\./i)).toBeInTheDocument();
+    expect(screen.getAllByText(/works online & offline/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/offline issue reporting/i)).toBeInTheDocument();
+    expect(screen.getByText(/photo and location attachments/i)).toBeInTheDocument();
+    expect(screen.getByText(/keep your field operations moving\./i)).toBeInTheDocument();
+  });
+
+  it('validates login form inputs, show/hide password toggle, and Forgot Password link', async () => {
     mockUseAuth.mockReturnValue({
       user: null,
       loading: false,
@@ -40,6 +71,11 @@ describe('Authentication Forms & Role Navigation', () => {
       'href',
       '/forgot-password'
     );
+
+    const passwordInput = screen.getByLabelText(/^password$/i) as HTMLInputElement;
+    expect(passwordInput.type).toBe('password');
+    await userEvent.click(screen.getByRole('button', { name: /show password/i }));
+    expect(passwordInput.type).toBe('text');
 
     const submitBtn = screen.getByRole('button', { name: /sign in/i });
     await userEvent.click(submitBtn);
@@ -87,14 +123,19 @@ describe('Authentication Forms & Role Navigation', () => {
     const adminNav = getNavForRole('ADMIN').map((n) => n.label);
 
     expect(workerNav).toContain('Create Report');
-    expect(workerNav).not.toContain('User Management');
+    expect(workerNav).toContain('Synchronization Status');
+    expect(workerNav).toContain('Notifications');
+    expect(workerNav).not.toContain('Account Approvals');
 
-    expect(coordNav).toContain('Team Workers');
-    expect(coordNav).toContain('Pending Review');
-    expect(coordNav).not.toContain('User Management');
+    expect(coordNav).toContain('My Team');
+    expect(coordNav).toContain('Worker Approvals');
+    expect(coordNav).toContain('Assignments');
+    expect(coordNav).not.toContain('Coordinator Management');
 
-    expect(adminNav).toContain('User Management');
-    expect(adminNav).toContain('System Health');
+    expect(adminNav).toContain('Coordinator Management');
+    expect(adminNav).toContain('Worker Management');
+    expect(adminNav).toContain('Account Approvals');
+    expect(adminNav).toContain('Analytics');
     expect(adminNav).toContain('Synchronization Monitoring');
   });
 });

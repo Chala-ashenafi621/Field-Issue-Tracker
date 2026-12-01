@@ -164,6 +164,7 @@ export async function runSeed() {
   const reports = await Report.create([
     {
       localId: crypto.randomUUID(),
+      title: 'Ruptured Borehole #4 Hand-Pump Seal',
       category: 'Water Supply',
       description: 'Main borehole hand-pump seal ruptured, water pressure lost across Borehole #4.',
       location: 'Sector North - Borehole #4',
@@ -180,6 +181,7 @@ export async function runSeed() {
     },
     {
       localId: crypto.randomUUID(),
+      title: 'Solar Inverter Housing Crack at Clinic',
       category: 'Equipment Damage',
       description: 'Solar inverter housing cracked during windstorm; output voltage fluctuating.',
       location: 'Kibera Clinic Substation',
@@ -197,6 +199,7 @@ export async function runSeed() {
     },
     {
       localId: crypto.randomUUID(),
+      title: 'East Market Feeder Line B Breaker Trip',
       category: 'Service Interruption',
       description: 'Distribution line feeder breaker tripped repeatedly serving East Market block.',
       location: 'East Market Feeder Line B',
@@ -215,6 +218,7 @@ export async function runSeed() {
     },
     {
       localId: crypto.randomUUID(),
+      title: 'Exposed Underground Cable Near Footbridge',
       category: 'Safety Concern',
       description: 'Exposed underground cable conduit near pedestrian footbridge after heavy rainfall.',
       location: 'River Crossing Footbridge',
@@ -234,6 +238,7 @@ export async function runSeed() {
     },
     {
       localId: crypto.randomUUID(),
+      title: 'Tank 2 Quarterly Valve & Gauge Maintenance',
       category: 'Maintenance',
       description: 'Quarterly valve greasing and pressure gauge calibration overdue on Tank 2.',
       location: 'Reservoir Storage Tank 2',
@@ -250,6 +255,7 @@ export async function runSeed() {
     },
     {
       localId: crypto.randomUUID(),
+      title: 'West Zone Gatehouse Meter Verification',
       category: 'Other',
       description: 'Duplicate meter reading request lacking serial plate verification.',
       location: 'West Zone Gatehouse',

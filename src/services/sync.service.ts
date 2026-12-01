@@ -16,11 +16,14 @@ import { activityService } from './activity.service.js';
 export interface SyncItemInput {
   localId: string;
   operation: 'CREATE' | 'UPDATE' | 'SUBMIT' | 'RESUBMIT';
+  title?: string;
   category: ReportCategory;
   description: string;
   location: string;
   priority: ReportPriority;
   status: ReportStatus;
+  photoDataUrl?: string;
+  photoName?: string;
   reportedAt: Date;
   baseVersion?: number;
   clientUpdatedAt?: Date;
@@ -86,15 +89,21 @@ export const syncService = {
             continue;
           }
 
+          const resolvedTitle =
+            item.title?.trim() || `${item.category} Issue — ${item.location}`.slice(0, 160);
+
           const created = await withOptionalTransaction(async (session) => {
             const report = await reportRepository.create(
               {
                 localId: item.localId,
+                title: resolvedTitle,
                 category: item.category,
                 description: item.description,
                 location: item.location,
                 priority: item.priority,
                 status: safeInitialStatus,
+                photoDataUrl: item.photoDataUrl,
+                photoName: item.photoName,
                 reportedAt: item.reportedAt,
                 createdBy: new mongoose.Types.ObjectId(actor.id),
                 assignedTo: null,
@@ -267,10 +276,13 @@ export const syncService = {
 
         const updated = await withOptionalTransaction(async (session) => {
           const previousStatus = existing.status;
+          if (item.title) existing.title = item.title;
           existing.category = item.category;
           existing.description = item.description;
           existing.location = item.location;
           existing.priority = item.priority;
+          if (item.photoDataUrl !== undefined) existing.photoDataUrl = item.photoDataUrl;
+          if (item.photoName !== undefined) existing.photoName = item.photoName;
           existing.reportedAt = item.reportedAt;
           existing.version += 1;
           existing.lastSyncedAt = now;

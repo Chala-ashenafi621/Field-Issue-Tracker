@@ -9,11 +9,17 @@ import { getApiErrorMessage, usersApi } from '../../services/api';
 import { ACCOUNT_STATUSES, type AccountStatus, type UserProfile } from '../../types';
 import { formatDateTime } from '../../utils/format';
 
-export function CoordinatorTeamPage() {
+export function CoordinatorTeamPage({
+  initialStatusFilter = 'ALL',
+  title = 'My Assigned Field Workers',
+}: {
+  initialStatusFilter?: AccountStatus | 'ALL';
+  title?: string;
+}) {
   const { connectivity } = useSync();
   const [workers, setWorkers] = useState<UserProfile[]>([]);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<AccountStatus | 'ALL'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<AccountStatus | 'ALL'>(initialStatusFilter);
   const debouncedSearch = useDebounce(search, 250);
   const [error, setError] = useState<string | null>(null);
   const [reasonModal, setReasonModal] = useState<{
@@ -35,6 +41,10 @@ export function CoordinatorTeamPage() {
   };
 
   useEffect(() => {
+    setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter]);
+
+  useEffect(() => {
     loadTeam();
   }, [connectivity, statusFilter, debouncedSearch]);
 
@@ -53,7 +63,7 @@ export function CoordinatorTeamPage() {
   };
 
   return (
-    <DashboardLayout title="My Assigned Field Workers">
+    <DashboardLayout title={title}>
       <div className="space-y-4">
         {connectivity !== 'online' && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300">

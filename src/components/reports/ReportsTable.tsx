@@ -49,7 +49,7 @@ export function ReportsTable({
         if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
         if (syncFilter !== 'ALL' && r.syncStatus !== syncFilter) return false;
         if (q) {
-          const hay = `${r.description} ${r.location} ${r.category} ${r.localId} ${r.createdByName}`.toLowerCase();
+          const hay = `${r.title} ${r.description} ${r.location} ${r.category} ${r.localId} ${r.createdByName}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -192,7 +192,10 @@ export function ReportsTable({
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
                   >
                     <td className="px-4 py-3">
-                      <p className="font-medium text-slate-900 dark:text-white">
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        {report.title || report.category}
+                      </p>
+                      <p className="text-xs font-medium text-brand-600 dark:text-blue-400">
                         {report.category}
                       </p>
                       <p className="max-w-xs truncate text-xs text-slate-500 dark:text-slate-400">

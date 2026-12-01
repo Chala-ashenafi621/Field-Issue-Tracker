@@ -19,11 +19,14 @@
 | :--- | :--- | :--- | :--- |
 | `_id` | ObjectId | Primary Key | Server-assigned ID |
 | `localId` | String (UUID) | Required, **Unique index** | Idempotency key across offline retries |
+| `title` | String | Required, 3–160 chars | Concise issue summary title |
 | `category` | Enum | Water Supply, Equipment Damage, Service Interruption, Safety Concern, Maintenance, Other; indexed | Issue classification |
 | `description` | String | Required, 5–3000 chars | Detailed problem description |
 | `location` | String | Required, 2–300 chars | Site / asset location |
 | `priority` | Enum | Low, Medium, High, Critical; indexed | Triage urgency |
 | `status` | Enum | Draft, Submitted, Assigned, In Progress, Resolved, Rejected, Reopened; indexed | Workflow state |
+| `photoDataUrl` | String | Optional (`data:image/*`, max 450KB) | Compressed offline-ready photo evidence |
+| `photoName` | String | Optional | Original attachment file name |
 | `reportedAt` | Date | Required | Field observation timestamp |
 | `createdBy` | ObjectId (User) | Required, indexed | Report owner |
 | `assignedTo` | ObjectId (User) | Optional, indexed | Assigned coordinator |

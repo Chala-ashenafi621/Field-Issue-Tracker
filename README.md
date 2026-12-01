@@ -16,9 +16,11 @@ Field technicians inspecting rural or remote public infrastructure frequently op
 - Enforce strict backend **Role-Based Access Control (RBAC)** across three distinct roles: **Field Worker**, **Coordinator**, and **Administrator**.
 
 ## 3. Main Features
-- **Offline-First Reporting & PWA**: Service Worker app-shell caching, Web App Manifest, IndexedDB persistence (`reports`, `syncQueue`, `activities`, `cachedUsers`, `syncMetadata`), and real-time connectivity probing (`Online`, `Offline`, `Connecting`, `Server unavailable`).
+- **Premium SaaS Landing Experience (`FieldTrack`)**: Linear/Stripe-inspired landing page with animated hero dashboard preview, 8 feature cards, 4-step workflow, interactive offline-to-online sync demonstration, role benefits, FAQ accordion, and responsive mobile menu.
+- **Offline-First Reporting & PWA**: Service Worker app-shell caching, Web App Manifest, IndexedDB persistence (`reports`, `syncQueue`, `activities`, `cachedUsers`, `syncMetadata`), compressed offline photo attachments, and real-time connectivity probing (`Online`, `Offline`, `Connecting`, `Server unavailable`).
+- **3-Tier Approval Hierarchy (`Administrator → Coordinators → Field Workers`)**: Public registration for Coordinators & Field Workers in `PENDING_APPROVAL` status, team-scoped Coordinator approvals & report triage, and Admin oversight with worker assignment/transfer and suspension controls.
+- **Password Recovery & Security**: Forgot-password / reset-password via Nodemailer SMTP and single-use SHA-256 tokens, initial Administrator mandatory password change, show/hide password, and Remember-Me HTTP-only JWT sessions.
 - **Automatic Synchronization Engine**: Mutex-locked sync runner, exponential backoff retries, permanent vs. retryable error classification, interrupted-sync crash recovery, and server-authoritative conflict resolution.
-- **Validated Issue Workflow**: `Draft → Submitted → Assigned → In Progress → Resolved`, plus `Rejected` (with mandatory reason and explicit worker correction/resubmission) and `Reopened` (with mandatory reason).
 - **Three Role-Specific Dashboards**:
   - **Field Worker**: Overview KPIs, priority chart, My Reports, Create Report, Drafts, Synchronization Monitor, Activity History, Profile, Settings.
   - **Coordinator**: Operations Overview, category/priority charts, All Reports, Pending Review, Assigned, In Progress, Resolved, Rejected, Activity History, Profile.

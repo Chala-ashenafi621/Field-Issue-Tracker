@@ -31,9 +31,11 @@ import { createUserFormSchema, type CreateUserFormValues } from '../../validatio
 
 export function AdminUsersPage({
   roleFilter,
+  initialStatusFilter = 'ALL',
   title,
 }: {
   roleFilter?: UserRole;
+  initialStatusFilter?: AccountStatus | 'ALL';
   title: string;
 }) {
   const { user: currentUser } = useAuth();
@@ -41,7 +43,7 @@ export function AdminUsersPage({
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [coordinators, setCoordinators] = useState<ApprovedCoordinatorOption[]>([]);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<AccountStatus | 'ALL'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<AccountStatus | 'ALL'>(initialStatusFilter);
   const [coordFilter, setCoordFilter] = useState<string>('ALL');
   const debouncedSearch = useDebounce(search, 250);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +93,10 @@ export function AdminUsersPage({
       .then((res) => setUsers(res.items))
       .catch((err) => setError(getApiErrorMessage(err, 'Failed to load users')));
   };
+
+  useEffect(() => {
+    setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter]);
 
   useEffect(() => {
     loadCoordinators();

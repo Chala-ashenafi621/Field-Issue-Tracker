@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CheckCircle2, CloudOff, Save, Send } from 'lucide-react';
-import { useState } from 'react';
+import { Camera, CheckCircle2, CloudOff, Save, Send, Trash2 } from 'lucide-react';
+import { useState, type ChangeEvent } from 'react';
 import { useForm } from 'react-hook-form';
 import { useAuth } from '../../context/AuthContext';
 import { useSync } from '../../context/SyncContext';
@@ -11,6 +11,7 @@ import {
   type ReportRecord,
 } from '../../types';
 import { toLocalDateTimeInput } from '../../utils/format';
+import { compressImageToDataUrl } from '../../utils/image';
 import { reportFormSchema, type ReportFormValues } from '../../validation/schemas';
 
 interface ReportFormProps {
@@ -28,9 +29,15 @@ export function ReportForm({
 }: ReportFormProps) {
   const { user } = useAuth();
   const { connectivity, triggerSync } = useSync();
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'offline' | 'error'; text: string } | null>(
-    null
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(
+    existingReport?.photoDataUrl
   );
+  const [photoName, setPhotoName] = useState<string | undefined>(existingReport?.photoName);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'offline' | 'error';
+    text: string;
+  } | null>(null);
 
   const {
     register,
@@ -40,6 +47,7 @@ export function ReportForm({
   } = useForm<ReportFormValues>({
     resolver: zodResolver(reportFormSchema),
     defaultValues: {
+      title: existingReport?.title || '',
       category: existingReport?.category || 'Water Supply',
       description: existingReport?.description || '',
       location: existingReport?.location || '',
@@ -48,6 +56,19 @@ export function ReportForm({
       correctionNote: existingReport?.correctionNote || '',
     },
   });
+
+  const handlePhotoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    setPhotoError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setPhotoDataUrl(compressed.dataUrl);
+      setPhotoName(compressed.fileName);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Unable to attach photo');
+    }
+  };
 
   const handleSave = async (values: ReportFormValues, targetStatus: 'Draft' | 'Submitted') => {
     if (!user) return;
@@ -59,22 +80,28 @@ export function ReportForm({
 
       if (existingReport) {
         saved = await updateLocalReport(user, existingReport.localId, {
+          title: values.title,
           category: values.category,
           description: values.description,
           location: values.location,
           priority: values.priority,
           status: resubmitRejected ? 'Submitted' : targetStatus,
+          photoDataUrl,
+          photoName,
           reportedAt: isoDate,
           resubmit: resubmitRejected,
           correctionNote: values.correctionNote,
         });
       } else {
         saved = await createLocalReport(user, {
+          title: values.title,
           category: values.category,
           description: values.description,
           location: values.location,
           priority: values.priority,
           status: targetStatus,
+          photoDataUrl,
+          photoName,
           reportedAt: isoDate,
         });
       }
@@ -98,13 +125,13 @@ export function ReportForm({
       } else {
         setFeedback({
           type: 'offline',
-          text:
-            'Saved locally in IndexedDB (offline). It will synchronize automatically when connectivity returns.',
+          text: 'Saved locally in IndexedDB (offline). It will synchronize automatically when connectivity returns.',
         });
       }
 
       if (!existingReport) {
         reset({
+          title: '',
           category: 'Water Supply',
           description: '',
           location: '',
@@ -112,6 +139,8 @@ export function ReportForm({
           reportedAt: toLocalDateTimeInput(),
           correctionNote: '',
         });
+        setPhotoDataUrl(undefined);
+        setPhotoName(undefined);
       }
 
       onSaved?.(saved);
@@ -135,7 +164,8 @@ export function ReportForm({
                 : 'New Infrastructure Issue Report'}
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Reports are saved immediately to IndexedDB and synchronized automatically when online.
+            Reports and photo attachments are saved immediately to IndexedDB and synchronized
+            automatically when online.
           </p>
         </div>
         {connectivity !== 'online' && (
@@ -163,6 +193,23 @@ export function ReportForm({
       )}
 
       <form className="space-y-4" noValidate>
+        <div>
+          <label
+            htmlFor="title"
+            className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+          >
+            Report Title
+          </label>
+          <input
+            id="title"
+            type="text"
+            placeholder="e.g. Ruptured Borehole #4 Hand-Pump Seal"
+            {...register('title')}
+            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          />
+          {errors.title && <p className="mt-1 text-xs text-rose-600">{errors.title.message}</p>}
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label
@@ -266,6 +313,56 @@ export function ReportForm({
           />
           {errors.description && (
             <p className="mt-1 text-xs text-rose-600">{errors.description.message}</p>
+          )}
+        </div>
+
+        {/* Photo Attachment (Offline-ready compressed Data URL) */}
+        <div>
+          <label
+            htmlFor="photoAttachment"
+            className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+          >
+            Photo Attachment (optional)
+          </label>
+          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="photoAttachment"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Camera className="h-4 w-4 text-brand-600" />
+              <span>{photoDataUrl ? 'Replace Photo' : 'Attach Field Photo'}</span>
+            </label>
+            <input
+              id="photoAttachment"
+              type="file"
+              accept="image/*"
+              onChange={handlePhotoSelect}
+              className="sr-only"
+            />
+            {photoName && (
+              <span className="text-xs text-slate-500 dark:text-slate-400">{photoName}</span>
+            )}
+            {photoDataUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoDataUrl(undefined);
+                  setPhotoName(undefined);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:underline"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove
+              </button>
+            )}
+          </div>
+          {photoError && <p className="mt-1 text-xs text-rose-600">{photoError}</p>}
+          {photoDataUrl && (
+            <img
+              src={photoDataUrl}
+              alt={photoName || 'Attached issue preview'}
+              className="mt-3 h-36 w-auto rounded-lg border border-slate-200 object-cover dark:border-slate-700"
+            />
           )}
         </div>
 

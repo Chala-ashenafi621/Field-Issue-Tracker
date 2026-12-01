@@ -34,7 +34,7 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
     await db.activities.clear();
   });
 
-  it('creates and stores a report in IndexedDB when offline', async () => {
+  it('creates and stores a titled report in IndexedDB when offline', async () => {
     mockUseAuth.mockReturnValue({ user: sampleUser });
     mockUseSync.mockReturnValue({
       connectivity: 'offline',
@@ -43,6 +43,10 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
 
     render(<ReportForm />);
 
+    await userEvent.type(
+      screen.getByLabelText(/report title/i),
+      'Intake Pipe Fracture at Sector 9'
+    );
     await userEvent.type(screen.getByLabelText(/location/i), 'Sector 9 Pump House');
     await userEvent.type(
       screen.getByLabelText(/issue description/i),
@@ -53,6 +57,7 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
     await waitFor(async () => {
       const saved = await db.reports.toArray();
       expect(saved).toHaveLength(1);
+      expect(saved[0].title).toBe('Intake Pipe Fracture at Sector 9');
       expect(saved[0].status).toBe('Submitted');
       expect(saved[0].syncStatus).toBe('PENDING');
       expect(saved[0].location).toBe('Sector 9 Pump House');
@@ -61,10 +66,11 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
     expect(screen.getByText(/saved locally in indexeddb \(offline\)/i)).toBeInTheDocument();
   });
 
-  it('filters reports by search query, category, and priority', async () => {
+  it('filters reports by search query, title, category, and priority', async () => {
     const reports: ReportRecord[] = [
       {
         localId: 'uuid-1',
+        title: 'North Borehole Valve Failure',
         category: 'Water Supply',
         description: 'Broken borehole valve',
         location: 'North Borehole',
@@ -80,6 +86,7 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
       },
       {
         localId: 'uuid-2',
+        title: 'South Depot Perimeter Paint',
         category: 'Maintenance',
         description: 'Routine fence painting',
         location: 'South Depot',
@@ -97,12 +104,12 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
 
     render(<ReportsTable reports={reports} onSelectReport={vi.fn()} />);
 
-    expect(screen.getByText(/broken borehole valve/i)).toBeInTheDocument();
-    expect(screen.getByText(/routine fence painting/i)).toBeInTheDocument();
+    expect(screen.getByText(/north borehole valve failure/i)).toBeInTheDocument();
+    expect(screen.getByText(/south depot perimeter paint/i)).toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText(/search reports/i), 'borehole');
-    expect(screen.getByText(/broken borehole valve/i)).toBeInTheDocument();
-    expect(screen.queryByText(/routine fence painting/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/north borehole valve failure/i)).toBeInTheDocument();
+    expect(screen.queryByText(/south depot perimeter paint/i)).not.toBeInTheDocument();
   });
 
   it('displays accurate connectivity states including server_unavailable', () => {

@@ -49,15 +49,20 @@ export const reportService = {
     actor: { id: string; role: UserRole },
     input: {
       localId?: string;
+      title?: string;
       category: ReportCategory;
       description: string;
       location: string;
       priority: ReportPriority;
       status: 'Draft' | 'Submitted';
+      photoDataUrl?: string;
+      photoName?: string;
       reportedAt?: Date;
     }
   ) {
     const localId = input.localId || crypto.randomUUID();
+    const resolvedTitle =
+      input.title?.trim() || `${input.category} Issue — ${input.location}`.slice(0, 160);
 
     const existing = await reportRepository.findByLocalId(localId);
     if (existing) {
@@ -72,11 +77,14 @@ export const reportService = {
       const report = await reportRepository.create(
         {
           localId,
+          title: resolvedTitle,
           category: input.category,
           description: input.description,
           location: input.location,
           priority: input.priority,
           status: input.status,
+          photoDataUrl: input.photoDataUrl,
+          photoName: input.photoName,
           reportedAt: input.reportedAt || now,
           createdBy: new mongoose.Types.ObjectId(actor.id),
           assignedTo: null,
@@ -134,7 +142,7 @@ export const reportService = {
     if (query.assignedTo) filter.assignedTo = query.assignedTo;
     if (query.search) {
       const regex = new RegExp(query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [{ description: regex }, { location: regex }, { localId: regex }];
+      filter.$or = [{ title: regex }, { description: regex }, { location: regex }, { localId: regex }];
     }
 
     if (actor.role === 'FIELD_WORKER') {
@@ -208,10 +216,13 @@ export const reportService = {
     actor: { id: string; role: UserRole },
     reportId: string,
     input: {
+      title?: string;
       category?: ReportCategory;
       description?: string;
       location?: string;
       priority?: ReportPriority;
+      photoDataUrl?: string;
+      photoName?: string;
       reportedAt?: Date;
       version?: number;
       resubmit?: boolean;
@@ -249,10 +260,13 @@ export const reportService = {
 
     const now = new Date();
     const updated = await withOptionalTransaction(async (session) => {
+      if (input.title) report.title = input.title;
       if (input.category) report.category = input.category;
       if (input.description) report.description = input.description;
       if (input.location) report.location = input.location;
       if (input.priority) report.priority = input.priority;
+      if (input.photoDataUrl !== undefined) report.photoDataUrl = input.photoDataUrl;
+      if (input.photoName !== undefined) report.photoName = input.photoName;
       if (input.reportedAt) report.reportedAt = input.reportedAt;
       report.version += 1;
       report.lastSyncedAt = now;

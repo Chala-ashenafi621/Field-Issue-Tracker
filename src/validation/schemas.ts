@@ -11,6 +11,7 @@ const strongPassword = z
 export const loginFormSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address'),
   password: z.string().min(1, 'Password is required'),
+  rememberMe: z.boolean().optional().default(true),
 });
 
 export const registerFormSchema = z
@@ -62,6 +63,11 @@ export const changePasswordFormSchema = z
   });
 
 export const reportFormSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(3, 'Report title must be at least 3 characters')
+    .max(160, 'Title cannot exceed 160 characters'),
   category: z.enum(REPORT_CATEGORIES),
   description: z
     .string()

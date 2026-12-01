@@ -17,9 +17,9 @@ export interface AuthTokenPayload {
   tokenVersion: number;
 }
 
-export function signAuthToken(payload: AuthTokenPayload): string {
+export function signAuthToken(payload: AuthTokenPayload, expiresIn?: string): string {
   return jwt.sign(payload, env.jwtSecret, {
-    expiresIn: env.jwtExpiresIn as jwt.SignOptions['expiresIn'],
+    expiresIn: (expiresIn || env.jwtExpiresIn) as jwt.SignOptions['expiresIn'],
   });
 }
 
@@ -134,7 +134,7 @@ export const authService = {
     };
   },
 
-  async login(input: { email: string; password: string }) {
+  async login(input: { email: string; password: string; rememberMe?: boolean }) {
     const normalizedEmail = input.email.toLowerCase().trim();
     const user = await userRepository.findByEmail(normalizedEmail, true);
     if (!user) {
@@ -201,14 +201,17 @@ export const authService = {
       metadata: { role: user.role },
     });
 
-    const token = signAuthToken({
-      sub: user._id.toString(),
-      role: user.role,
-      email: user.email,
-      tokenVersion: user.tokenVersion ?? 0,
-    });
+    const token = signAuthToken(
+      {
+        sub: user._id.toString(),
+        role: user.role,
+        email: user.email,
+        tokenVersion: user.tokenVersion ?? 0,
+      },
+      input.rememberMe === false ? '12h' : env.jwtExpiresIn
+    );
 
-    return { user: user.toJSON(), token };
+    return { user: user.toJSON(), token, rememberMe: input.rememberMe !== false };
   },
 
   async logout(user?: { id: string; role: UserRole; fullName: string }) {

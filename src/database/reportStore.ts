@@ -20,11 +20,14 @@ export function generateLocalUuid(): string {
 export async function createLocalReport(
   user: UserProfile,
   input: {
+    title?: string;
     category: ReportCategory;
     description: string;
     location: string;
     priority: ReportPriority;
     status: 'Draft' | 'Submitted';
+    photoDataUrl?: string;
+    photoName?: string;
     reportedAt: string;
   }
 ): Promise<ReportRecord> {
@@ -33,12 +36,15 @@ export async function createLocalReport(
 
   const report: ReportRecord = {
     localId,
+    title: input.title?.trim() || `${input.category} Issue — ${input.location}`,
     category: input.category,
     description: input.description,
     location: input.location,
     priority: input.priority,
     status: input.status,
     syncStatus: 'PENDING',
+    photoDataUrl: input.photoDataUrl,
+    photoName: input.photoName,
     reportedAt: input.reportedAt,
     createdById: user._id,
     createdByName: user.fullName,
@@ -90,11 +96,14 @@ export async function updateLocalReport(
   user: UserProfile,
   localId: string,
   input: {
+    title?: string;
     category: ReportCategory;
     description: string;
     location: string;
     priority: ReportPriority;
     status: 'Draft' | 'Submitted';
+    photoDataUrl?: string;
+    photoName?: string;
     reportedAt: string;
     resubmit?: boolean;
     correctionNote?: string;
@@ -119,12 +128,15 @@ export async function updateLocalReport(
 
   const updated: ReportRecord = {
     ...existing,
+    title: input.title?.trim() || existing.title || `${input.category} Issue — ${input.location}`,
     category: input.category,
     description: input.description,
     location: input.location,
     priority: input.priority,
     status: isResubmit ? 'Submitted' : input.status,
     syncStatus: 'PENDING',
+    photoDataUrl: input.photoDataUrl !== undefined ? input.photoDataUrl : existing.photoDataUrl,
+    photoName: input.photoName !== undefined ? input.photoName : existing.photoName,
     reportedAt: input.reportedAt,
     correctionNote: input.correctionNote ?? existing.correctionNote,
     syncError: undefined,

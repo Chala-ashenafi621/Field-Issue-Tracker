@@ -16,7 +16,7 @@ interface AuthContextValue {
   loading: boolean;
   isOfflineSession: boolean;
   offlineSessionExpiresAt: string | null;
-  login: (email: string, password: string) => Promise<UserProfile>;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<UserProfile>;
   register: (payload: {
     fullName: string;
     email: string;
@@ -104,8 +104,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     restoreSession();
   }, [restoreSession]);
 
-  const login = async (email: string, password: string) => {
-    const { user: loggedInUser, offlineSessionTtlHours } = await authApi.login({ email, password });
+  const login = async (email: string, password: string, rememberMe = true) => {
+    const { user: loggedInUser, offlineSessionTtlHours } = await authApi.login({
+      email,
+      password,
+      rememberMe,
+    });
     const expiresAt = await cacheUserSession(
       loggedInUser,
       offlineSessionTtlHours || DEFAULT_OFFLINE_TTL_HOURS

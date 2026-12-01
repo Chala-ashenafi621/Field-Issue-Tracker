@@ -25,11 +25,14 @@ export const apiClient = axios.create({
 export interface RawServerReport {
   _id: string;
   localId: string;
+  title?: string;
   category: ReportCategory;
   description: string;
   location: string;
   priority: ReportPriority;
   status: ReportStatus;
+  photoDataUrl?: string;
+  photoName?: string;
   reportedAt: string;
   createdBy: string | { _id: string; fullName: string; email?: string; role?: string };
   assignedTo?: string | { _id: string; fullName: string; email?: string; role?: string } | null;
@@ -58,12 +61,15 @@ export function normalizeServerReport(raw: RawServerReport): ReportRecord {
   return {
     localId: raw.localId,
     serverId: raw._id,
+    title: raw.title || `${raw.category} Issue — ${raw.location}`,
     category: raw.category,
     description: raw.description,
     location: raw.location,
     priority: raw.priority,
     status: raw.status,
     syncStatus: 'SYNCED',
+    photoDataUrl: raw.photoDataUrl,
+    photoName: raw.photoName,
     reportedAt: raw.reportedAt,
     createdById: createdByObj ? createdByObj._id : String(raw.createdBy),
     createdByName: createdByObj ? createdByObj.fullName : 'Field Worker',
@@ -132,7 +138,7 @@ export const authApi = {
     >('/auth/register', payload);
     return res.data.data;
   },
-  async login(payload: { email: string; password: string }) {
+  async login(payload: { email: string; password: string; rememberMe?: boolean }) {
     const res = await apiClient.post<
       ApiEnvelope<{ user: UserProfile; offlineSessionTtlHours: number }>
     >('/auth/login', payload);
@@ -226,11 +232,14 @@ export const syncApi = {
     reports: Array<{
       localId: string;
       operation: 'CREATE' | 'UPDATE' | 'SUBMIT' | 'RESUBMIT';
+      title?: string;
       category: ReportCategory;
       description: string;
       location: string;
       priority: ReportPriority;
       status: ReportStatus;
+      photoDataUrl?: string;
+      photoName?: string;
       reportedAt: string;
       baseVersion?: number;
       clientUpdatedAt?: string;

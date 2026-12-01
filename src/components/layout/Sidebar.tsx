@@ -1,23 +1,20 @@
 import {
   Activity,
-  AlertTriangle,
-  CheckCircle2,
+  BarChart3,
+  Bell,
   ChevronLeft,
   ChevronRight,
-  Clock,
+  ClipboardList,
   FileEdit,
   FilePlus2,
   FileText,
   HardDrive,
-  HeartPulse,
   LayoutDashboard,
   RefreshCw,
   Settings,
   ShieldCheck,
   UserCheck,
-  UserCircle,
   Users,
-  XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
@@ -32,38 +29,34 @@ export interface NavItem {
 
 const WORKER_NAV: NavItem[] = [
   { label: 'Overview', to: '/worker', icon: LayoutDashboard, end: true },
-  { label: 'My Reports', to: '/worker/reports', icon: FileText },
   { label: 'Create Report', to: '/worker/create', icon: FilePlus2 },
+  { label: 'My Reports', to: '/worker/reports', icon: FileText },
   { label: 'Drafts', to: '/worker/drafts', icon: FileEdit },
-  { label: 'Synchronization', to: '/worker/sync', icon: RefreshCw },
-  { label: 'Activity History', to: '/worker/activities', icon: Activity },
-  { label: 'Profile', to: '/worker/profile', icon: UserCircle },
-  { label: 'Settings', to: '/worker/settings', icon: Settings },
+  { label: 'Synchronization Status', to: '/worker/sync', icon: RefreshCw },
+  { label: 'Notifications', to: '/worker/notifications', icon: Bell },
+  { label: 'Profile Settings', to: '/worker/settings', icon: Settings },
 ];
 
 const COORDINATOR_NAV: NavItem[] = [
   { label: 'Overview', to: '/coordinator', icon: LayoutDashboard, end: true },
-  { label: 'Team Workers', to: '/coordinator/team', icon: Users },
-  { label: 'All Reports', to: '/coordinator/reports', icon: FileText },
-  { label: 'Pending Review', to: '/coordinator/pending', icon: Clock },
-  { label: 'Assigned Reports', to: '/coordinator/assigned', icon: UserCheck },
-  { label: 'In Progress', to: '/coordinator/in-progress', icon: AlertTriangle },
-  { label: 'Resolved', to: '/coordinator/resolved', icon: CheckCircle2 },
-  { label: 'Rejected', to: '/coordinator/rejected', icon: XCircle },
+  { label: 'My Team', to: '/coordinator/team', icon: Users },
+  { label: 'Worker Approvals', to: '/coordinator/approvals', icon: UserCheck },
+  { label: 'Team Reports', to: '/coordinator/reports', icon: FileText },
+  { label: 'Assignments', to: '/coordinator/assigned', icon: ClipboardList },
+  { label: 'Analytics', to: '/coordinator/analytics', icon: BarChart3 },
   { label: 'Activity History', to: '/coordinator/activities', icon: Activity },
-  { label: 'Profile', to: '/coordinator/profile', icon: UserCircle },
   { label: 'Settings', to: '/coordinator/settings', icon: Settings },
 ];
 
 const ADMIN_NAV: NavItem[] = [
   { label: 'Overview', to: '/admin', icon: LayoutDashboard, end: true },
-  { label: 'User Management', to: '/admin/users', icon: Users },
-  { label: 'Field Workers', to: '/admin/workers', icon: HardDrive },
-  { label: 'Coordinators', to: '/admin/coordinators', icon: ShieldCheck },
+  { label: 'Coordinator Management', to: '/admin/coordinators', icon: ShieldCheck },
+  { label: 'Worker Management', to: '/admin/workers', icon: HardDrive },
+  { label: 'Account Approvals', to: '/admin/approvals', icon: UserCheck },
   { label: 'All Reports', to: '/admin/reports', icon: FileText },
-  { label: 'Activity History', to: '/admin/activities', icon: Activity },
+  { label: 'Analytics', to: '/admin/analytics', icon: BarChart3 },
   { label: 'Synchronization Monitoring', to: '/admin/sync', icon: RefreshCw },
-  { label: 'System Health', to: '/admin/health', icon: HeartPulse },
+  { label: 'Activity Logs', to: '/admin/activities', icon: Activity },
   { label: 'Settings', to: '/admin/settings', icon: Settings },
 ];
 
@@ -92,12 +85,12 @@ export function Sidebar({
     <div className="flex h-full flex-col bg-navy-900 text-slate-200">
       <div className="flex h-16 items-center justify-between border-b border-navy-800 px-4">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 font-bold text-white shadow-sm">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-indigo-600 font-bold text-white shadow-sm">
             FT
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-white">FieldTracker</p>
+              <p className="truncate text-sm font-semibold text-white">FieldTrack</p>
               <p className="truncate text-[11px] text-slate-400">NilePixel Ops</p>
             </div>
           )}
@@ -139,9 +132,9 @@ export function Sidebar({
 
       <div className="border-t border-navy-800 p-3 text-xs text-slate-400">
         {!collapsed ? (
-          <p className="truncate">Offline-First PWA v1.0</p>
+          <p className="truncate">FieldTrack Offline PWA</p>
         ) : (
-          <p className="text-center font-mono">v1</p>
+          <p className="text-center font-mono">FT</p>
         )}
       </div>
     </div>
