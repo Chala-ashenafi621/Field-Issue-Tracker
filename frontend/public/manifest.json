@@ -1,0 +1,17 @@
+{
+  "name": "Offline Field Issue Tracker",
+  "short_name": "FieldTracker",
+  "description": "Report and synchronize infrastructure issues online and offline.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B192C",
+  "theme_color": "#0B192C",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

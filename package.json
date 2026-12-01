@@ -1,0 +1,32 @@
+{
+  "name": "offline-field-issue-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-First Field Issue Tracker - NilePixel Technologies Cohort 1 Graduation Project",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "dev:backend": "npm --workspace=backend run dev",
+    "build": "npm --workspace=backend run build && npm --workspace=frontend run build",
+    "build:backend": "npm --workspace=backend run build",
+    "build:frontend": "npm --workspace=frontend run build",
+    "test": "npm --workspace=backend run test && npm --workspace=frontend run test",
+    "test:backend": "npm --workspace=backend run test",
+    "test:frontend": "npm --workspace=frontend run test",
+    "seed": "npm --workspace=backend run seed",
+    "lint": "npm --workspace=backend run typecheck && npm --workspace=frontend run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  }
+}
