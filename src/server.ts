@@ -1,35 +1,79 @@
+import type http from 'http';
 import { createApp } from './app.js';
 import { bootstrapInitialAdmin } from './config/bootstrapAdmin.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { env } from './config/env.js';
 
 const app = createApp();
+let server: http.Server | null = null;
+let isShuttingDown = false;
 
-const server = app.listen(env.port, () => {
-  console.log(`Backend API running on http://localhost:${env.port} (${env.nodeEnv})`);
-});
+async function shutdown(signal: string): Promise<void> {
+  if (isShuttingDown) {
+    return;
+  }
+  isShuttingDown = true;
+  console.log(`Received ${signal}. Shutting down gracefully...`);
 
-connectDatabase()
-  .then(async () => {
-    console.log('Connected to MongoDB');
-    await bootstrapInitialAdmin();
-  })
-  .catch((err) => {
-    console.error(
-      'MongoDB initial connection failed (health endpoint running in degraded mode):',
-      err
-    );
-  });
-
-const shutdown = async () => {
-  console.log('Shutting down gracefully...');
-  server.close(async () => {
+  try {
+    if (server) {
+      await new Promise<void>((resolve, reject) => {
+        server!.close((err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+    }
     await disconnectDatabase();
     process.exit(0);
-  });
-};
+  } catch (err) {
+    console.error('Error during graceful shutdown:', err);
+    process.exit(1);
+  }
+}
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => {
+  void shutdown('SIGINT');
+});
+process.on('SIGTERM', () => {
+  void shutdown('SIGTERM');
+});
+
+async function startServer(): Promise<void> {
+  try {
+    console.log('Connecting to MongoDB...');
+    await connectDatabase();
+    console.log('Connected to MongoDB');
+
+    await bootstrapInitialAdmin();
+
+    await new Promise<void>((resolve, reject) => {
+      let listening = false;
+      const httpServer = app.listen(env.port, () => {
+        listening = true;
+        server = httpServer;
+        console.log(`Backend API ready on http://localhost:${env.port} (${env.nodeEnv})`);
+        resolve();
+      });
+
+      httpServer.on('error', (err: NodeJS.ErrnoException) => {
+        if (!listening) {
+          reject(err);
+          return;
+        }
+        console.error(`Backend HTTP server runtime error on port ${env.port}:`, err.message);
+      });
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(
+      `Backend startup failed on port ${env.port} (MongoDB or HTTP server initialization error): ${message}`
+    );
+    await disconnectDatabase().catch(() => undefined);
+    process.exit(1);
+  }
+}
+
+void startServer();
 
 export default app;

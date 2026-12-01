@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Offline-First Field Issue Tracker - NilePixel Technologies Cohort 1 Graduation Project",
   "scripts": {
-    "dev": "concurrently -n api,web -c blue,green \"tsx watch --clear-screen=false src/server.ts\" \"vite\"",
+    "dev": "concurrently --kill-others --kill-others-on-fail -n api,web -c blue,green \"tsx watch --clear-screen=false src/server.ts\" \"tsx scripts/waitForBackend.ts && vite\"",
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.server.json && vite build",
     "start": "NODE_ENV=production node dist/server.js",
     "test": "vitest run",
