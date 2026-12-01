@@ -1,14 +1,33 @@
-import express from 'express';
+import { createApp } from './app.js';
+import { connectDatabase, disconnectDatabase } from './config/db.js';
+import { env } from './config/env.js';
 
-const app = express();
-const PORT = Number(process.env.PORT) || 5000;
+const app = createApp();
 
-app.get('/api/health', (_req, res) => {
-  res.json({ success: true, data: { status: 'ok' } });
-});
+async function startServer() {
+  try {
+    await connectDatabase();
+    console.log('Connected to MongoDB');
+  } catch (err) {
+    console.error('Failed to connect to MongoDB on startup:', err);
+  }
 
-app.listen(PORT, () => {
-  console.log(`Backend listening on port ${PORT}`);
-});
+  const server = app.listen(env.port, () => {
+    console.log(`Backend API running on http://localhost:${env.port} (${env.nodeEnv})`);
+  });
+
+  const shutdown = async () => {
+    console.log('Shutting down gracefully...');
+    server.close(async () => {
+      await disconnectDatabase();
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+startServer();
 
 export default app;
