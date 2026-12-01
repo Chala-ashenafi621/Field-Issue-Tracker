@@ -4,30 +4,27 @@ import { env } from './config/env.js';
 
 const app = createApp();
 
-async function startServer() {
-  try {
-    await connectDatabase();
-    console.log('Connected to MongoDB');
-  } catch (err) {
-    console.error('Failed to connect to MongoDB on startup:', err);
-  }
+const server = app.listen(env.port, () => {
+  console.log(`Backend API running on http://localhost:${env.port} (${env.nodeEnv})`);
+});
 
-  const server = app.listen(env.port, () => {
-    console.log(`Backend API running on http://localhost:${env.port} (${env.nodeEnv})`);
+connectDatabase()
+  .then(() => {
+    console.log('Connected to MongoDB');
+  })
+  .catch((err) => {
+    console.error('MongoDB initial connection failed (health endpoint running in degraded mode):', err);
   });
 
-  const shutdown = async () => {
-    console.log('Shutting down gracefully...');
-    server.close(async () => {
-      await disconnectDatabase();
-      process.exit(0);
-    });
-  };
+const shutdown = async () => {
+  console.log('Shutting down gracefully...');
+  server.close(async () => {
+    await disconnectDatabase();
+    process.exit(0);
+  });
+};
 
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-}
-
-startServer();
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 export default app;
