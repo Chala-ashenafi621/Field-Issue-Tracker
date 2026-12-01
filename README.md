@@ -113,15 +113,19 @@ Update `.env` with your MongoDB URI:
 - MongoDB Atlas: `MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/offline_field_issue_tracker?retryWrites=true&w=majority`
 
 ### Environment Variables
-See [.env.example](.env.example) for all variables (`PORT`, `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `COOKIE_NAME`, `COOKIE_SECURE`, `CORS_ORIGIN`, `OFFLINE_SESSION_TTL_HOURS`, `ALLOW_SEED`, `SEED_*`, `VITE_API_BASE_URL`).
+See [.env.example](.env.example) for all variables:
+- **Core & Database**: `PORT`, `APP_BASE_URL`, `MONGODB_URI`, `CORS_ORIGIN`
+- **Security**: `JWT_SECRET`, `JWT_EXPIRES_IN`, `COOKIE_NAME`, `COOKIE_SECURE`, `OFFLINE_SESSION_TTL_HOURS`, `RESET_TOKEN_TTL_MINUTES`
+- **Initial Administrator Bootstrap**: `ADMIN_EMAIL`, `ADMIN_INITIAL_PASSWORD`, `ADMIN_NAME` (e.g. `admin@example.com` in docs; hashed with bcrypt on first startup, and required to change password after first login)
+- **Email Provider (Forgot/Reset Password)**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`
+- **Development Seed**: `ALLOW_SEED`, `SEED_COORDINATOR_*`, `SEED_WORKER1_*`, `SEED_WORKER2_*`
 
-## 10. Seeding Demonstration Data (Development Only)
-1. Ensure `NODE_ENV=development` and `ALLOW_SEED=true` in `.env`, with strong credentials set for `SEED_ADMIN_*`, `SEED_COORDINATOR_*`, `SEED_WORKER1_*`, and `SEED_WORKER2_*`.
-2. Run:
+## 10. Seeding & Initial Administrator Bootstrap
+1. Set `ADMIN_EMAIL` and `ADMIN_INITIAL_PASSWORD` in `.env` (for example, `admin@example.com` in documentation; use a strong non-default password in real environments). On server startup, `bootstrapInitialAdmin()` safely creates the single initial Administrator **only if no Administrator exists**, flagging `mustChangePassword: true` so the Admin must update the password after first login.
+2. For development sample data (approved & pending Coordinators, approved & pending Workers, and sample reports), ensure `NODE_ENV=development` and `ALLOW_SEED=true` in `.env`, then run:
    ```bash
    npm run seed
    ```
-3. To create the initial Administrator in production without running the development seeder, provision the user via a one-off secure script or administrative setup with `ALLOW_SEED=false` and a strong `JWT_SECRET`.
 
 ## 11. Running Development & Production Builds
 ```bash

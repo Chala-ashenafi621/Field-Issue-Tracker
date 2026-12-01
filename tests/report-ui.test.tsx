@@ -23,7 +23,7 @@ const sampleUser: UserProfile = {
   fullName: 'Amina Hassan',
   email: 'amina@test.org',
   role: 'FIELD_WORKER',
-  accountStatus: 'ACTIVE',
+  accountStatus: 'APPROVED',
 };
 
 describe('Report Creation, Filtering & Connectivity Indicators', () => {
@@ -58,9 +58,7 @@ describe('Report Creation, Filtering & Connectivity Indicators', () => {
       expect(saved[0].location).toBe('Sector 9 Pump House');
     });
 
-    expect(
-      screen.getByText(/saved locally in indexeddb \(offline\)/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/saved locally in indexeddb \(offline\)/i)).toBeInTheDocument();
   });
 
   it('filters reports by search query, category, and priority', async () => {

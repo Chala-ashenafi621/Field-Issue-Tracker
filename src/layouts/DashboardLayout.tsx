@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Sidebar } from '../components/layout/Sidebar';
 import { Topbar } from '../components/layout/Topbar';
+import { PageTransition } from '../components/ui/MotionPrimitives';
 import { useAuth } from '../context/AuthContext';
 
 export function DashboardLayout({ title, children }: { title: string; children: ReactNode }) {
@@ -21,7 +22,9 @@ export function DashboardLayout({ title, children }: { title: string; children: 
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar title={title} onOpenMobileMenu={() => setMobileOpen(true)} />
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
+          <PageTransition>{children}</PageTransition>
+        </main>
       </div>
     </div>
   );

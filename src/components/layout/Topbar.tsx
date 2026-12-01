@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from 'framer-motion';
 import { Bell, LogOut, Menu, Moon, RefreshCw, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -85,18 +86,26 @@ export function Topbar({
               <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500" />
             )}
           </button>
-          {notifOpen && (
-            <div className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Sync & System Status
-              </p>
-              <div className="mt-2 space-y-2 text-xs text-slate-700 dark:text-slate-300">
-                <p>Pending queue items: {pendingCount}</p>
-                <p>Failed sync items: {failedCount}</p>
-                <p>Connection state: {connectivity}</p>
-              </div>
-            </div>
-          )}
+          <AnimatePresence>
+            {notifOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                transition={{ duration: 0.16 }}
+                className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Sync & System Status
+                </p>
+                <div className="mt-2 space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                  <p>Pending sync items: {pendingCount}</p>
+                  <p>Failed sync items: {failedCount}</p>
+                  <p>Connection state: {connectivity}</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         <button

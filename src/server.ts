@@ -1,4 +1,5 @@
 import { createApp } from './app.js';
+import { bootstrapInitialAdmin } from './config/bootstrapAdmin.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { env } from './config/env.js';
 
@@ -9,11 +10,15 @@ const server = app.listen(env.port, () => {
 });
 
 connectDatabase()
-  .then(() => {
+  .then(async () => {
     console.log('Connected to MongoDB');
+    await bootstrapInitialAdmin();
   })
   .catch((err) => {
-    console.error('MongoDB initial connection failed (health endpoint running in degraded mode):', err);
+    console.error(
+      'MongoDB initial connection failed (health endpoint running in degraded mode):',
+      err
+    );
   });
 
 const shutdown = async () => {

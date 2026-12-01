@@ -17,7 +17,14 @@ interface AuthContextValue {
   isOfflineSession: boolean;
   offlineSessionExpiresAt: string | null;
   login: (email: string, password: string) => Promise<UserProfile>;
-  register: (fullName: string, email: string, password: string) => Promise<UserProfile>;
+  register: (payload: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: 'FIELD_WORKER' | 'COORDINATOR';
+    assignedCoordinatorId?: string;
+  }) => Promise<{ user: UserProfile; requiresApproval: boolean }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -66,17 +73,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsOfflineSession(false);
       setOfflineSessionExpiresAt(expiresAt);
     } catch (err) {
-      // If backend explicitly rejected session (401/403), do NOT allow offline fallback
       if (axios.isAxiosError(err) && err.response && [401, 403].includes(err.response.status)) {
         await clearCachedSession();
         setUser(null);
         setIsOfflineSession(false);
         setOfflineSessionExpiresAt(null);
       } else {
-        // Network or server unreachable -> check bounded device-cached session
         const lastId = await getSyncMetadata('lastKnownUserId');
         const cached = lastId ? await db.cachedUsers.get(lastId) : undefined;
-        if (cached && new Date(cached.expiresAt).getTime() > Date.now() && cached.user.accountStatus === 'ACTIVE') {
+        if (
+          cached &&
+          new Date(cached.expiresAt).getTime() > Date.now() &&
+          cached.user.accountStatus === 'APPROVED'
+        ) {
           setUser(cached.user);
           setIsOfflineSession(true);
           setOfflineSessionExpiresAt(cached.expiresAt);
@@ -107,27 +116,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return loggedInUser;
   };
 
-  const register = async (fullName: string, email: string, password: string) => {
-    const { user: registeredUser, offlineSessionTtlHours } = await authApi.register({
-      fullName,
-      email,
-      password,
-    });
-    const expiresAt = await cacheUserSession(
-      registeredUser,
-      offlineSessionTtlHours || DEFAULT_OFFLINE_TTL_HOURS
-    );
-    setUser(registeredUser);
-    setIsOfflineSession(false);
-    setOfflineSessionExpiresAt(expiresAt);
-    return registeredUser;
+  const register = async (payload: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: 'FIELD_WORKER' | 'COORDINATOR';
+    assignedCoordinatorId?: string;
+  }) => {
+    return authApi.register(payload);
+  };
+
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    const { user: updatedUser } = await authApi.changePassword(currentPassword, newPassword);
+    await cacheUserSession(updatedUser, DEFAULT_OFFLINE_TTL_HOURS);
+    setUser(updatedUser);
+    return updatedUser;
   };
 
   const logout = async () => {
     try {
       await authApi.logout();
     } catch {
-      // Still clear local session even if offline
+      // Clear local session even when offline
     }
     await clearCachedSession();
     setUser(null);
@@ -144,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         offlineSessionExpiresAt,
         login,
         register,
+        changePassword,
         logout,
         refreshSession: restoreSession,
       }}

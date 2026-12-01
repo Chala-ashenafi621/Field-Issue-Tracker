@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { reportController } from '../controllers/report.controller.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, requirePasswordUpdated } from '../middleware/auth.middleware.js';
 import { validate, validateObjectIdParam } from '../middleware/validate.middleware.js';
 import {
   createReportSchema,
@@ -11,7 +11,7 @@ import {
 
 const router = Router();
 
-router.use(requireAuth);
+router.use(requireAuth, requirePasswordUpdated);
 
 router.get('/', validate(listReportsQuerySchema, 'query'), reportController.listReports);
 router.get('/:id', validateObjectIdParam('id'), reportController.getReportById);

@@ -1,7 +1,9 @@
 import axios from 'axios';
 import type {
+  AccountStatus,
   ActivityRecord,
   ApiEnvelope,
+  ApprovedCoordinatorOption,
   ReportCategory,
   ReportPriority,
   ReportRecord,
@@ -81,8 +83,10 @@ export function normalizeServerReport(raw: RawServerReport): ReportRecord {
 
 export function getApiErrorMessage(err: unknown, fallback = 'Request failed'): string {
   if (axios.isAxiosError(err)) {
-    const data = err.response?.data as { error?: { message?: string; details?: Array<{ message: string }> } } | undefined;
-    if (data?.error?.details && data.error.details.length > 0) {
+    const data = err.response?.data as
+      | { error?: { message?: string; details?: Array<{ message: string }> } }
+      | undefined;
+    if (data?.error?.details && Array.isArray(data.error.details) && data.error.details.length > 0) {
       return data.error.details.map((d) => d.message).join('; ');
     }
     if (data?.error?.message) return data.error.message;
@@ -92,10 +96,39 @@ export function getApiErrorMessage(err: unknown, fallback = 'Request failed'): s
   return fallback;
 }
 
+export function getApiErrorMeta(err: unknown): {
+  code?: string;
+  accountStatus?: AccountStatus;
+  rejectionReason?: string;
+} {
+  if (!axios.isAxiosError(err)) return {};
+  const errBody = (err.response?.data as {
+    error?: {
+      code?: string;
+      details?: { accountStatus?: AccountStatus; rejectionReason?: string };
+    };
+  })?.error;
+  return {
+    code: errBody?.code,
+    accountStatus: errBody?.details?.accountStatus,
+    rejectionReason: errBody?.details?.rejectionReason,
+  };
+}
+
 export const authApi = {
-  async register(payload: { fullName: string; email: string; password: string }) {
+  async listApprovedCoordinators() {
+    const res = await apiClient.get<ApiEnvelope<ApprovedCoordinatorOption[]>>('/auth/coordinators');
+    return res.data.data;
+  },
+  async register(payload: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: 'FIELD_WORKER' | 'COORDINATOR';
+    assignedCoordinatorId?: string;
+  }) {
     const res = await apiClient.post<
-      ApiEnvelope<{ user: UserProfile; offlineSessionTtlHours: number }>
+      ApiEnvelope<{ user: UserProfile; requiresApproval: boolean }>
     >('/auth/register', payload);
     return res.data.data;
   },
@@ -112,6 +145,26 @@ export const authApi = {
     const res = await apiClient.get<
       ApiEnvelope<{ user: UserProfile; offlineSessionTtlHours: number }>
     >('/auth/me');
+    return res.data.data;
+  },
+  async forgotPassword(email: string) {
+    const res = await apiClient.post<ApiEnvelope<{ message: string }>>('/auth/forgot-password', {
+      email,
+    });
+    return res.data.data;
+  },
+  async resetPassword(token: string, password: string) {
+    const res = await apiClient.post<ApiEnvelope<{ reset: boolean }>>('/auth/reset-password', {
+      token,
+      password,
+    });
+    return res.data.data;
+  },
+  async changePassword(currentPassword: string, newPassword: string) {
+    const res = await apiClient.post<ApiEnvelope<{ user: UserProfile }>>('/auth/change-password', {
+      currentPassword,
+      newPassword,
+    });
     return res.data.data;
   },
 };
@@ -224,9 +277,9 @@ export const usersApi = {
     return { items: res.data.data, meta: res.data.meta };
   },
   async listAssignees() {
-    const res = await apiClient.get<ApiEnvelope<Array<{ _id: string; fullName: string; role: UserRole }>>>(
-      '/users/assignees'
-    );
+    const res = await apiClient.get<
+      ApiEnvelope<Array<{ _id: string; fullName: string; role: UserRole }>>
+    >('/users/assignees');
     return res.data.data;
   },
   async create(payload: {
@@ -234,7 +287,8 @@ export const usersApi = {
     email: string;
     password: string;
     role: UserRole;
-    accountStatus?: 'ACTIVE' | 'INACTIVE';
+    accountStatus?: AccountStatus;
+    assignedCoordinatorId?: string;
   }) {
     const res = await apiClient.post<ApiEnvelope<UserProfile>>('/users', payload);
     return res.data.data;
@@ -243,9 +297,17 @@ export const usersApi = {
     const res = await apiClient.patch<ApiEnvelope<UserProfile>>(`/users/${id}`, payload);
     return res.data.data;
   },
-  async updateStatus(id: string, accountStatus: 'ACTIVE' | 'INACTIVE') {
+  async updateStatus(id: string, accountStatus: AccountStatus, reason?: string) {
     const res = await apiClient.patch<ApiEnvelope<UserProfile>>(`/users/${id}/status`, {
       accountStatus,
+      reason,
+    });
+    return res.data.data;
+  },
+  async assignCoordinator(id: string, coordinatorId: string, reason?: string) {
+    const res = await apiClient.patch<ApiEnvelope<UserProfile>>(`/users/${id}/coordinator`, {
+      coordinatorId,
+      reason,
     });
     return res.data.data;
   },

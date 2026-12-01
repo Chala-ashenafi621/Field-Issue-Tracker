@@ -21,6 +21,29 @@ function getOwnerId(report: ReportDocument): string {
   return String(report.createdBy);
 }
 
+function getAssignedToId(report: ReportDocument): string | null {
+  if (!report.assignedTo) return null;
+  if (typeof report.assignedTo === 'object' && '_id' in report.assignedTo) {
+    return report.assignedTo._id.toString();
+  }
+  return String(report.assignedTo);
+}
+
+async function assertCoordinatorCanAccessReport(coordinatorId: string, report: ReportDocument) {
+  if (report.status === 'Draft') {
+    throw forbidden('Draft reports are private to their creator');
+  }
+  const ownerId = getOwnerId(report);
+  const assignedToId = getAssignedToId(report);
+  if (assignedToId === coordinatorId) return;
+
+  const teamIds = await userRepository.findTeamWorkerIds(coordinatorId);
+  const inTeam = teamIds.some((id) => id.toString() === ownerId);
+  if (!inTeam) {
+    throw forbidden('You can only access reports submitted by workers assigned to your team');
+  }
+}
+
 export const reportService = {
   async createReport(
     actor: { id: string; role: UserRole },
@@ -36,7 +59,6 @@ export const reportService = {
   ) {
     const localId = input.localId || crypto.randomUUID();
 
-    // Idempotency check by stable UUID
     const existing = await reportRepository.findByLocalId(localId);
     if (existing) {
       if (getOwnerId(existing) !== actor.id) {
@@ -119,9 +141,22 @@ export const reportService = {
       filter.createdBy = actor.id;
       if (query.status) filter.status = query.status;
     } else if (actor.role === 'COORDINATOR') {
-      if (query.createdBy) filter.createdBy = query.createdBy;
       if (query.status === 'Draft') {
         throw forbidden('Coordinators cannot access private field-worker drafts');
+      }
+      const teamIds = await userRepository.findTeamWorkerIds(actor.id);
+      if (query.createdBy) {
+        const allowed = teamIds.some((id) => id.toString() === query.createdBy);
+        if (!allowed) {
+          throw forbidden('Cannot filter by workers outside your assigned team');
+        }
+        filter.createdBy = query.createdBy;
+      } else {
+        filter.$and = [
+          {
+            $or: [{ createdBy: { $in: teamIds } }, { assignedTo: actor.id }],
+          },
+        ];
       }
       filter.status = query.status ? query.status : { $ne: 'Draft' };
     } else {
@@ -134,7 +169,7 @@ export const reportService = {
 
     const [items, total] = await Promise.all([
       Report.find(filter)
-        .populate('createdBy', 'fullName email role')
+        .populate('createdBy', 'fullName email role assignedCoordinator')
         .populate('assignedTo', 'fullName email role')
         .sort({ [query.sortBy]: sortDir })
         .skip(skip)
@@ -162,8 +197,8 @@ export const reportService = {
     if (actor.role === 'FIELD_WORKER' && ownerId !== actor.id) {
       throw forbidden('You can only view your own reports');
     }
-    if (actor.role === 'COORDINATOR' && report.status === 'Draft') {
-      throw forbidden('Draft reports are private to their creator');
+    if (actor.role === 'COORDINATOR') {
+      await assertCoordinatorCanAccessReport(actor.id, report);
     }
 
     return report.toJSON();
@@ -273,6 +308,10 @@ export const reportService = {
       throw notFound('Report not found');
     }
 
+    if (actor.role === 'COORDINATOR') {
+      await assertCoordinatorCanAccessReport(actor.id, report);
+    }
+
     if (input.version !== undefined && input.version !== report.version) {
       throw conflict(
         'Report status has changed on the server',
@@ -293,7 +332,6 @@ export const reportService = {
       );
     }
 
-    // Enforce strict role-based authorization for transitions
     if (toStatus === 'Submitted') {
       if (ownerId !== actor.id) {
         throw forbidden('Only the report creator can submit or resubmit their report');
@@ -309,11 +347,14 @@ export const reportService = {
         throw badRequest('assignedTo coordinator is required');
       }
       const assignee = await userRepository.findById(input.assignedTo);
-      if (!assignee || assignee.accountStatus !== 'ACTIVE') {
-        throw badRequest('Assigned user must be an active account');
+      if (!assignee || assignee.accountStatus !== 'APPROVED') {
+        throw badRequest('Assigned user must be an approved active account');
       }
       if (assignee.role !== 'COORDINATOR' && assignee.role !== 'ADMIN') {
-        throw badRequest('Reports can only be assigned to a coordinator or administrator');
+        throw badRequest('Reports can only be assigned to an approved coordinator or administrator');
+      }
+      if (actor.role === 'COORDINATOR' && assignee._id.toString() !== actor.id) {
+        throw forbidden('Coordinators can only assign team reports to themselves; Administrators handle cross-coordinator transfers');
       }
     }
 

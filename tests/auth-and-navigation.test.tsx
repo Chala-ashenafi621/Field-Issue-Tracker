@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getNavForRole } from '../src/components/layout/Sidebar';
 import { LoginPage } from '../src/pages/auth/LoginPage';
 import { RegisterPage } from '../src/pages/auth/RegisterPage';
+import { authApi } from '../src/services/api';
 
 const mockUseAuth = vi.fn();
 const mockUseSync = vi.fn();
@@ -18,7 +19,7 @@ vi.mock('../src/context/SyncContext', () => ({
 }));
 
 describe('Authentication Forms & Role Navigation', () => {
-  it('validates login form inputs before submitting', async () => {
+  it('validates login form inputs and renders Forgot Password link', async () => {
     mockUseAuth.mockReturnValue({
       user: null,
       loading: false,
@@ -35,6 +36,11 @@ describe('Authentication Forms & Role Navigation', () => {
       </MemoryRouter>
     );
 
+    expect(screen.getByRole('link', { name: /forgot password\?/i })).toHaveAttribute(
+      'href',
+      '/forgot-password'
+    );
+
     const submitBtn = screen.getByRole('button', { name: /sign in/i });
     await userEvent.click(submitBtn);
 
@@ -44,7 +50,10 @@ describe('Authentication Forms & Role Navigation', () => {
     });
   });
 
-  it('validates registration password strength and confirmation match', async () => {
+  it('validates registration coordinator requirement, password strength, and match', async () => {
+    vi.spyOn(authApi, 'listApprovedCoordinators').mockResolvedValue([
+      { _id: '507f1f77bcf86cd799439099', fullName: 'District Coordinator' },
+    ]);
     mockUseAuth.mockReturnValue({
       user: null,
       loading: false,
@@ -61,9 +70,12 @@ describe('Authentication Forms & Role Navigation', () => {
     await userEvent.type(screen.getByLabelText(/email address/i), 'dawit@test.org');
     await userEvent.type(screen.getByLabelText(/^password$/i), 'weak');
     await userEvent.type(screen.getByLabelText(/confirm password/i), 'mismatch');
-    await userEvent.click(screen.getByRole('button', { name: /create field worker account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /register account/i }));
 
     await waitFor(() => {
+      expect(
+        screen.getByText(/please select an approved coordinator for your team/i)
+      ).toBeInTheDocument();
       expect(screen.getByText(/password must be at least 8 characters/i)).toBeInTheDocument();
       expect(screen.getByText(/passwords do not match/i)).toBeInTheDocument();
     });
@@ -77,6 +89,7 @@ describe('Authentication Forms & Role Navigation', () => {
     expect(workerNav).toContain('Create Report');
     expect(workerNav).not.toContain('User Management');
 
+    expect(coordNav).toContain('Team Workers');
     expect(coordNav).toContain('Pending Review');
     expect(coordNav).not.toContain('User Management');
 

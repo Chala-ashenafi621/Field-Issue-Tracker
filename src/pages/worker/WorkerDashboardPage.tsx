@@ -128,6 +128,9 @@ export function WorkerDashboardPage() {
                   : 'Cached Local IndexedDB (Offline-ready)'}
               </span>{' '}
               • Last sync: {formatRelativeTime(lastSyncAt)}
+              {user?.assignedCoordinator && typeof user.assignedCoordinator === 'object'
+                ? ` • Coordinator: ${user.assignedCoordinator.fullName}`
+                : ''}
             </p>
           </div>
           <Link

@@ -1,16 +1,20 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { withOptionalTransaction } from '../config/db.js';
+import type { UserRole } from '../constants/domain.js';
+import { PasswordResetToken } from '../models/PasswordResetToken.js';
 import { userRepository } from '../repositories/user.repository.js';
 import { activityService } from './activity.service.js';
-import { conflict, forbidden, unauthorized } from '../utils/errors.js';
-import type { UserRole } from '../constants/domain.js';
+import { emailService } from './email.service.js';
+import { AppError, badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
 
 export interface AuthTokenPayload {
   sub: string;
   role: UserRole;
   email: string;
+  tokenVersion: number;
 }
 
 export function signAuthToken(payload: AuthTokenPayload): string {
@@ -23,25 +27,80 @@ export function verifyAuthToken(token: string): AuthTokenPayload {
   return jwt.verify(token, env.jwtSecret) as AuthTokenPayload;
 }
 
+function hashResetToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
 export const authService = {
-  async registerFieldWorker(input: { fullName: string; email: string; password: string }) {
+  async listApprovedCoordinators() {
+    return userRepository.listApprovedCoordinators();
+  },
+
+  async register(input: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: 'FIELD_WORKER' | 'COORDINATOR';
+    assignedCoordinatorId?: string;
+  }) {
     const normalizedEmail = input.email.toLowerCase().trim();
     const existing = await userRepository.findByEmail(normalizedEmail);
     if (existing) {
       throw conflict('An account with this email already exists', undefined, 'EMAIL_EXISTS');
     }
 
+    // Never allow public Administrator registration
+    if ((input.role as string) === 'ADMIN') {
+      throw forbidden('Public administrator registration is not permitted');
+    }
+
+    let coordinatorId: string | null = null;
+    let coordinatorName: string | null = null;
+
+    if (input.role === 'FIELD_WORKER') {
+      if (!input.assignedCoordinatorId) {
+        throw badRequest('Field Workers must select an approved Coordinator');
+      }
+      const coordinator = await userRepository.findById(input.assignedCoordinatorId);
+      if (
+        !coordinator ||
+        coordinator.role !== 'COORDINATOR' ||
+        coordinator.accountStatus !== 'APPROVED'
+      ) {
+        throw badRequest(
+          'Selected Coordinator is not valid or has not been approved yet',
+          undefined,
+          'INVALID_COORDINATOR'
+        );
+      }
+      coordinatorId = coordinator._id.toString();
+      coordinatorName = coordinator.fullName;
+    }
+
     const passwordHash = await bcrypt.hash(input.password, 12);
+    const now = new Date();
 
     const user = await withOptionalTransaction(async (session) => {
-      // Public registration is strictly restricted to FIELD_WORKER
       const created = await userRepository.create(
         {
           fullName: input.fullName,
           email: normalizedEmail,
           passwordHash,
-          role: 'FIELD_WORKER',
-          accountStatus: 'ACTIVE',
+          role: input.role,
+          accountStatus: 'PENDING_APPROVAL',
+          assignedCoordinator: coordinatorId,
+          accountStatusHistory: [
+            {
+              previousStatus: null,
+              newStatus: 'PENDING_APPROVAL',
+              reason:
+                input.role === 'COORDINATOR'
+                  ? 'Coordinator registration submitted for Administrator review'
+                  : `Field Worker registration submitted for review (${coordinatorName || 'Coordinator'})`,
+              assignedCoordinator: coordinatorId ? createdObjectId(coordinatorId) : null,
+              changedAt: now,
+            },
+          ],
         },
         session
       );
@@ -51,8 +110,16 @@ export const authService = {
           actorId: created._id,
           actorRole: created.role,
           action: 'USER_REGISTERED',
-          description: `Field worker ${created.fullName} registered an account`,
-          metadata: { email: created.email },
+          description:
+            input.role === 'COORDINATOR'
+              ? `New Coordinator ${created.fullName} registered and is awaiting Administrator approval`
+              : `New Field Worker ${created.fullName} registered under Coordinator ${coordinatorName} (pending approval)`,
+          metadata: {
+            email: created.email,
+            role: created.role,
+            accountStatus: 'PENDING_APPROVAL',
+            assignedCoordinatorId: coordinatorId,
+          },
         },
         session
       );
@@ -60,13 +127,11 @@ export const authService = {
       return created;
     });
 
-    const token = signAuthToken({
-      sub: user._id.toString(),
-      role: user.role,
-      email: user.email,
-    });
-
-    return { user: user.toJSON(), token };
+    const populated = await userRepository.findById(user._id.toString());
+    return {
+      user: (populated ?? user).toJSON(),
+      requiresApproval: true,
+    };
   },
 
   async login(input: { email: string; password: string }) {
@@ -81,8 +146,48 @@ export const authService = {
       throw unauthorized('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    if (user.accountStatus !== 'ACTIVE') {
-      throw forbidden('Your account is currently inactive. Contact an administrator.');
+    if (user.accountStatus === 'PENDING_APPROVAL') {
+      const reviewerLabel =
+        user.role === 'COORDINATOR'
+          ? 'an Administrator'
+          : 'your assigned Coordinator or an Administrator';
+      throw new AppError(
+        403,
+        'ACCOUNT_PENDING_APPROVAL',
+        `Your ${user.role === 'COORDINATOR' ? 'Coordinator' : 'Field Worker'} account is currently PENDING_APPROVAL. Please wait for approval by ${reviewerLabel}.`,
+        { accountStatus: 'PENDING_APPROVAL', role: user.role }
+      );
+    }
+
+    if (user.accountStatus === 'REJECTED') {
+      throw new AppError(
+        403,
+        'ACCOUNT_REJECTED',
+        `Your account registration was rejected${user.rejectionReason ? `: ${user.rejectionReason}` : '.'}`,
+        {
+          accountStatus: 'REJECTED',
+          rejectionReason: user.rejectionReason,
+          rejectionDate: user.rejectionDate,
+        }
+      );
+    }
+
+    if (user.accountStatus === 'SUSPENDED') {
+      throw new AppError(
+        403,
+        'ACCOUNT_SUSPENDED',
+        `Your account has been suspended${user.rejectionReason ? `: ${user.rejectionReason}` : '. Contact an Administrator.'}`,
+        { accountStatus: 'SUSPENDED', reason: user.rejectionReason }
+      );
+    }
+
+    if (user.accountStatus !== 'APPROVED') {
+      throw new AppError(
+        403,
+        'ACCOUNT_INACTIVE',
+        'Your account is currently inactive. Contact your Administrator or Coordinator.',
+        { accountStatus: user.accountStatus }
+      );
     }
 
     user.lastLoginAt = new Date();
@@ -100,6 +205,7 @@ export const authService = {
       sub: user._id.toString(),
       role: user.role,
       email: user.email,
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     return { user: user.toJSON(), token };
@@ -121,9 +227,155 @@ export const authService = {
     if (!user) {
       throw unauthorized('User account no longer exists');
     }
-    if (user.accountStatus !== 'ACTIVE') {
-      throw forbidden('Account is inactive');
+    if (user.accountStatus !== 'APPROVED') {
+      throw forbidden(`Account is ${user.accountStatus}`);
     }
     return user.toJSON();
   },
+
+  async forgotPassword(email: string) {
+    if (!emailService.isConfigured()) {
+      throw new AppError(
+        503,
+        'EMAIL_NOT_CONFIGURED',
+        'Password recovery email delivery is not configured on this server. Please configure SMTP settings or contact an administrator.'
+      );
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await userRepository.findByEmail(normalizedEmail);
+
+    if (user && user.accountStatus !== 'REJECTED') {
+      // Invalidate any prior unused reset tokens for this user
+      await PasswordResetToken.updateMany(
+        { userId: user._id, usedAt: null },
+        { $set: { usedAt: new Date() } }
+      ).exec();
+
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = hashResetToken(rawToken);
+      const expiresAt = new Date(Date.now() + env.resetTokenTtlMinutes * 60 * 1000);
+
+      await PasswordResetToken.create({
+        userId: user._id,
+        tokenHash,
+        expiresAt,
+      });
+
+      const resetUrl = `${env.appBaseUrl.replace(/\/$/, '')}/reset-password?token=${rawToken}`;
+
+      await emailService.sendMail({
+        to: user.email,
+        subject: 'FieldTracker — Password Reset Request',
+        text: `Hello ${user.fullName},\n\nYou requested a password reset. Open the link below within ${env.resetTokenTtlMinutes} minutes to set a new password:\n\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+        html: `<p>Hello ${user.fullName},</p><p>You requested a password reset for your FieldTracker account. Click the link below within ${env.resetTokenTtlMinutes} minutes:</p><p><a href="${resetUrl}">Reset your password</a></p><p>If you did not request this, you can safely ignore this email.</p>`,
+      });
+
+      await activityService.record({
+        actorId: user._id,
+        actorRole: user.role,
+        action: 'PASSWORD_RESET_REQUESTED',
+        description: `Password reset email requested for ${user.fullName}`,
+      });
+    }
+
+    // Generic confirmation never reveals whether the email exists
+    return {
+      message:
+        'If an account is registered with that email address, a password reset link has been sent.',
+    };
+  },
+
+  async resetPassword(rawToken: string, newPassword: string) {
+    const tokenHash = hashResetToken(rawToken);
+    const tokenDoc = await PasswordResetToken.findOne({ tokenHash }).exec();
+
+    if (!tokenDoc || tokenDoc.usedAt !== null || tokenDoc.expiresAt.getTime() <= Date.now()) {
+      throw badRequest(
+        'This password reset link is invalid, expired, or has already been used.',
+        undefined,
+        'INVALID_OR_EXPIRED_TOKEN'
+      );
+    }
+
+    const user = await userRepository.findById(tokenDoc.userId.toString());
+    if (!user) {
+      throw badRequest('Associated user account no longer exists');
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    await withOptionalTransaction(async (session) => {
+      user.passwordHash = passwordHash;
+      user.mustChangePassword = false;
+      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+      await user.save(session ? { session } : undefined);
+
+      tokenDoc.usedAt = new Date();
+      await tokenDoc.save(session ? { session } : undefined);
+
+      await activityService.record(
+        {
+          actorId: user._id,
+          actorRole: user.role,
+          action: 'PASSWORD_RESET_COMPLETED',
+          description: `${user.fullName} completed a password reset and existing sessions were invalidated`,
+        },
+        session
+      );
+    });
+
+    return { reset: true };
+  },
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      throw unauthorized('User account not found');
+    }
+
+    const userWithPass = await userRepository.findByEmail(user.email, true);
+    if (!userWithPass) {
+      throw unauthorized('User account not found');
+    }
+
+    const matches = await bcrypt.compare(currentPassword, userWithPass.passwordHash);
+    if (!matches) {
+      throw unauthorized('Current password is incorrect', 'INVALID_CREDENTIALS');
+    }
+
+    if (currentPassword === newPassword) {
+      throw badRequest('New password must be different from your current password');
+    }
+
+    userWithPass.passwordHash = await bcrypt.hash(newPassword, 12);
+    userWithPass.mustChangePassword = false;
+    userWithPass.tokenVersion = (userWithPass.tokenVersion ?? 0) + 1;
+    await userWithPass.save();
+
+    await activityService.record({
+      actorId: userWithPass._id,
+      actorRole: userWithPass.role,
+      action: 'PASSWORD_CHANGED',
+      description: `${userWithPass.fullName} changed their password`,
+    });
+
+    const freshToken = signAuthToken({
+      sub: userWithPass._id.toString(),
+      role: userWithPass.role,
+      email: userWithPass.email,
+      tokenVersion: userWithPass.tokenVersion,
+    });
+
+    const refreshed = await userRepository.findById(userWithPass._id.toString());
+    return {
+      user: (refreshed ?? userWithPass).toJSON(),
+      token: freshToken,
+    };
+  },
 };
+
+import mongoose from 'mongoose';
+function createdObjectId(id: string) {
+  return new mongoose.Types.ObjectId(id);
+}

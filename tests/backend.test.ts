@@ -3,8 +3,8 @@ import crypto from 'crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { User } from '../src/models/User.js';
 import { Activity } from '../src/models/Activity.js';
+import { User } from '../src/models/User.js';
 import { clearTestDb, startTestDb, stopTestDb } from './helpers/testDb.js';
 
 const app = createApp();
@@ -22,14 +22,19 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     await clearTestDb();
   });
 
-  async function createUserDirect(role: 'FIELD_WORKER' | 'COORDINATOR' | 'ADMIN', email: string) {
+  async function createApprovedUser(
+    role: 'FIELD_WORKER' | 'COORDINATOR' | 'ADMIN',
+    email: string,
+    assignedCoordinator?: string
+  ) {
     const passwordHash = await bcrypt.hash('TestPass123!', 10);
     return User.create({
       fullName: `${role} User`,
       email,
       passwordHash,
       role,
-      accountStatus: 'ACTIVE',
+      accountStatus: 'APPROVED',
+      assignedCoordinator: assignedCoordinator || null,
     });
   }
 
@@ -48,22 +53,34 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     expect(res.body.data.database).toBe('connected');
   });
 
-  it('registers field workers publicly, ignores role escalation, and never leaks passwordHash', async () => {
+  it('registers field workers as PENDING_APPROVAL under an approved coordinator and rejects public ADMIN registration', async () => {
+    const coord = await createApprovedUser('COORDINATOR', 'coord.pub@example.com');
+
+    const adminReg = await request(app).post('/api/auth/register').send({
+      fullName: 'Rogue Admin',
+      email: 'rogue@example.com',
+      password: 'Password123',
+      role: 'ADMIN',
+    });
+    expect(adminReg.status).toBe(400);
+
     const res = await request(app).post('/api/auth/register').send({
       fullName: 'Public Worker',
       email: 'worker@example.com',
       password: 'Password123',
-      role: 'ADMIN',
+      role: 'FIELD_WORKER',
+      assignedCoordinatorId: coord._id.toString(),
     });
 
     expect(res.status).toBe(201);
     expect(res.body.data.user.role).toBe('FIELD_WORKER');
+    expect(res.body.data.user.accountStatus).toBe('PENDING_APPROVAL');
     expect(res.body.data.user.passwordHash).toBeUndefined();
-    expect(res.headers['set-cookie']).toBeDefined();
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 
-  it('rejects invalid credentials and inactive accounts on login', async () => {
-    const user = await createUserDirect('FIELD_WORKER', 'inactive@example.com');
+  it('rejects invalid credentials and inactive/pending/suspended accounts on login', async () => {
+    const user = await createApprovedUser('FIELD_WORKER', 'inactive@example.com');
     user.accountStatus = 'INACTIVE';
     await user.save();
 
@@ -79,35 +96,43 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
   });
 
   it('enforces RBAC across worker, coordinator, and admin endpoints', async () => {
-    const admin = await createUserDirect('ADMIN', 'admin@example.com');
-    const coord = await createUserDirect('COORDINATOR', 'coord@example.com');
-    const worker = await createUserDirect('FIELD_WORKER', 'worker@example.com');
+    const admin = await createApprovedUser('ADMIN', 'admin@example.com');
+    const coord = await createApprovedUser('COORDINATOR', 'coord@example.com');
+    const worker = await createApprovedUser(
+      'FIELD_WORKER',
+      'worker@example.com',
+      coord._id.toString()
+    );
 
     const workerAgent = await loginAgent(worker.email);
     const coordAgent = await loginAgent(coord.email);
     const adminAgent = await loginAgent(admin.email);
 
-    // Worker cannot access coordinator or admin dashboards or user management
     expect((await workerAgent.get('/api/dashboard/coordinator')).status).toBe(403);
     expect((await workerAgent.get('/api/dashboard/admin')).status).toBe(403);
     expect((await workerAgent.get('/api/users')).status).toBe(403);
 
-    // Coordinator cannot manage users or change roles
-    expect((await coordAgent.get('/api/users')).status).toBe(403);
     expect((await coordAgent.get('/api/dashboard/admin')).status).toBe(403);
+    expect(
+      (await coordAgent.patch(`/api/users/${coord._id}/role`).send({ role: 'ADMIN' })).status
+    ).toBe(403);
 
-    // Admin cannot change own role or deactivate last active admin
     expect(
       (await adminAgent.patch(`/api/users/${admin._id}/role`).send({ role: 'FIELD_WORKER' })).status
     ).toBe(403);
     expect(
-      (await adminAgent.patch(`/api/users/${admin._id}/status`).send({ accountStatus: 'INACTIVE' })).status
+      (await adminAgent.patch(`/api/users/${admin._id}/status`).send({ accountStatus: 'INACTIVE' }))
+        .status
     ).toBe(400);
   });
 
   it('supports idempotent report creation, workflow validation, and rejection/resubmission', async () => {
-    const coord = await createUserDirect('COORDINATOR', 'coord2@example.com');
-    const worker = await createUserDirect('FIELD_WORKER', 'worker2@example.com');
+    const coord = await createApprovedUser('COORDINATOR', 'coord2@example.com');
+    const worker = await createApprovedUser(
+      'FIELD_WORKER',
+      'worker2@example.com',
+      coord._id.toString()
+    );
     const workerAgent = await loginAgent(worker.email);
     const coordAgent = await loginAgent(coord.email);
 
@@ -122,7 +147,6 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     });
     expect(create1.status).toBe(201);
 
-    // Duplicate localId returns existing record instead of creating a duplicate
     const create2 = await workerAgent.post('/api/reports').send({
       localId,
       category: 'Water Supply',
@@ -137,25 +161,24 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
 
     const reportId = create1.body.data._id;
 
-    // Field worker cannot assign or resolve report
-    const workerAssign = await workerAgent
-      .patch(`/api/reports/${reportId}/status`)
-      .send({ status: 'Assigned', assignedTo: coord._id.toString() });
-    expect(workerAssign.status).toBe(403);
+    expect(
+      (
+        await workerAgent
+          .patch(`/api/reports/${reportId}/status`)
+          .send({ status: 'Assigned', assignedTo: coord._id.toString() })
+      ).status
+    ).toBe(403);
 
-    // Invalid transition Submitted -> Resolved directly
-    const invalidTransition = await coordAgent
-      .patch(`/api/reports/${reportId}/status`)
-      .send({ status: 'Resolved' });
-    expect(invalidTransition.status).toBe(400);
+    expect(
+      (await coordAgent.patch(`/api/reports/${reportId}/status`).send({ status: 'Resolved' }))
+        .status
+    ).toBe(400);
 
-    // Rejection requires a reason
-    const missingReason = await coordAgent
-      .patch(`/api/reports/${reportId}/status`)
-      .send({ status: 'Rejected' });
-    expect(missingReason.status).toBe(400);
+    expect(
+      (await coordAgent.patch(`/api/reports/${reportId}/status`).send({ status: 'Rejected' }))
+        .status
+    ).toBe(400);
 
-    // Valid flow: Submitted -> Assigned -> In Progress -> Resolved -> Reopened
     expect(
       (
         await coordAgent
@@ -164,10 +187,12 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
       ).status
     ).toBe(200);
     expect(
-      (await coordAgent.patch(`/api/reports/${reportId}/status`).send({ status: 'In Progress' })).status
+      (await coordAgent.patch(`/api/reports/${reportId}/status`).send({ status: 'In Progress' }))
+        .status
     ).toBe(200);
     expect(
-      (await coordAgent.patch(`/api/reports/${reportId}/status`).send({ status: 'Resolved' })).status
+      (await coordAgent.patch(`/api/reports/${reportId}/status`).send({ status: 'Resolved' }))
+        .status
     ).toBe(200);
 
     const activitiesCount = await Activity.countDocuments({ reportId });
@@ -175,8 +200,12 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
   });
 
   it('handles offline batch sync idempotency and server-authoritative conflicts', async () => {
-    const coord = await createUserDirect('COORDINATOR', 'coord3@example.com');
-    const worker = await createUserDirect('FIELD_WORKER', 'worker3@example.com');
+    const coord = await createApprovedUser('COORDINATOR', 'coord3@example.com');
+    const worker = await createApprovedUser(
+      'FIELD_WORKER',
+      'worker3@example.com',
+      coord._id.toString()
+    );
     const workerAgent = await loginAgent(worker.email);
     const coordAgent = await loginAgent(coord.email);
 
@@ -200,7 +229,6 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     expect(sync1.body.data.results[0].outcome).toBe('SYNCED');
     const serverReportId = sync1.body.data.results[0].report._id;
 
-    // Retrying interrupted CREATE yields DUPLICATE_IDEMPOTENT
     const syncDuplicate = await workerAgent.post('/api/sync/reports').send({
       reports: [
         {
@@ -219,12 +247,10 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     expect(syncDuplicate.status).toBe(200);
     expect(syncDuplicate.body.data.results[0].outcome).toBe('DUPLICATE_IDEMPOTENT');
 
-    // Coordinator assigns report on server (version becomes 2, status Assigned)
     await coordAgent
       .patch(`/api/reports/${serverReportId}/status`)
       .send({ status: 'Assigned', assignedTo: coord._id.toString() });
 
-    // Stale offline UPDATE with baseVersion 1 triggers CONFLICT and returns authoritative server state
     const syncConflict = await workerAgent.post('/api/sync/reports').send({
       reports: [
         {

@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import type { LucideIcon } from 'lucide-react';
 
 interface StatCardProps {
@@ -18,7 +19,13 @@ const TONE_MAP = {
 
 export function StatCard({ label, value, icon: Icon, tone = 'blue', subtitle }: StatCardProps) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={{ y: -2 }}
+      transition={{ duration: 0.22 }}
+      className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md dark:border-slate-800 dark:bg-slate-900"
+    >
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -33,6 +40,6 @@ export function StatCard({ label, value, icon: Icon, tone = 'blue', subtitle }: 
           <Icon className="h-5 w-5" />
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 }

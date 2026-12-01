@@ -9,38 +9,35 @@ Response envelope:
 - `GET /api/health` (Public): Returns `{ status, uptimeSeconds, database, timestamp }`.
 
 ## 2. Authentication (`/api/auth`)
-- `POST /api/auth/register` (Public): Creates a `FIELD_WORKER` account (`fullName`, `email`, `password`) and sets HTTP-only JWT cookie.
-- `POST /api/auth/login` (Public): Authenticates active user (`email`, `password`) and sets HTTP-only JWT cookie.
+- `GET /api/auth/coordinators` (Public): Returns approved Coordinators (`_id`, `fullName`) for Field Worker registration.
+- `POST /api/auth/register` (Public): Registers a `FIELD_WORKER` (requires valid approved `assignedCoordinatorId`) or `COORDINATOR` with `PENDING_APPROVAL` status. Rejects `ADMIN`.
+- `POST /api/auth/login` (Public): Authenticates `APPROVED` accounts and sets HTTP-only JWT cookie; returns structured `403` status errors for `PENDING_APPROVAL`, `REJECTED`, `SUSPENDED`, or `INACTIVE`.
+- `POST /api/auth/forgot-password` (Public): Sends single-use SHA-256 hashed reset link via configured SMTP (`503 EMAIL_NOT_CONFIGURED` if SMTP is unset).
+- `POST /api/auth/reset-password` (Public): Validates `{ token, password }`, updates password, invalidates token & prior sessions.
 - `POST /api/auth/logout` (Auth): Clears auth cookie and logs `USER_LOGGED_OUT`.
 - `GET /api/auth/me` (Auth): Returns current authenticated user profile.
+- `POST /api/auth/change-password` (Auth): Verifies current password, updates password, clears `mustChangePassword`, rotates JWT cookie.
 
-## 3. User Management (`/api/users`)
-- `GET /api/users/assignees` (`COORDINATOR | ADMIN`): Lists active coordinators/admins (`_id`, `fullName`, `role`) for report assignment.
-- `GET /api/users` (`ADMIN`): Paginated user list with `role`, `accountStatus`, `search` filters.
-- `GET /api/users/:id` (`ADMIN`): Get user by ID.
-- `POST /api/users` (`ADMIN`): Create `FIELD_WORKER`, `COORDINATOR`, or `ADMIN` account.
+## 3. User & Approval Hierarchy Management (`/api/users`)
+All endpoints require `requireAuth` + `requirePasswordUpdated`.
+- `GET /api/users/assignees` (`COORDINATOR | ADMIN`): Approved coordinators/admins for report assignment.
+- `GET /api/users` (`COORDINATOR | ADMIN`): Admin lists/filters all users (`role`, `accountStatus`, `assignedCoordinator`, `search`); Coordinator lists ONLY their assigned team's workers.
+- `GET /api/users/:id` (`COORDINATOR | ADMIN`): Team-scoped for Coordinator, unrestricted for Admin.
+- `POST /api/users` (`ADMIN`): Provision approved account.
 - `PATCH /api/users/:id` (`ADMIN`): Update `fullName` / `email`.
-- `PATCH /api/users/:id/status` (`ADMIN`): Activate or deactivate account (safeguards last active admin & self-deactivation).
+- `PATCH /api/users/:id/status` (`COORDINATOR | ADMIN`): Approve, reject (mandatory reason), suspend (mandatory reason), or deactivate/reactivate. Coordinators may only manage workers assigned to their own team.
+- `PATCH /api/users/:id/coordinator` (`ADMIN`): Assign or transfer a Field Worker to an approved Coordinator.
 - `PATCH /api/users/:id/role` (`ADMIN`): Change role (safeguards self-role change & last active admin).
 
 ## 4. Reports (`/api/reports`)
-- `GET /api/reports` (Auth): Role-scoped list with `status`, `category`, `priority`, `assignedTo`, `createdBy`, `search`, `sortBy`, `sortOrder`, `page`, `limit`.
-- `GET /api/reports/:id` (Auth): Role- and ownership-checked report details.
-- `POST /api/reports` (Auth): Create `Draft` or `Submitted` report. Idempotent by `localId` UUID.
-- `PUT /api/reports/:id` (Owner / Admin): Edit `Draft`, or explicitly correct & resubmit `Rejected` (`resubmit: true`). Enforces optimistic `version`.
-- `PATCH /api/reports/:id/status` (Role-checked): Workflow status transitions with mandatory `assignedTo` for `Assigned` and mandatory `reason` for `Rejected`/`Reopened`.
+- `GET /api/reports` (Auth): Role- and team-scoped report listing.
+- `GET /api/reports/:id` (Auth): Ownership/team-checked report details.
+- `POST /api/reports` (Auth): Create `Draft` or `Submitted` report (idempotent by `localId` UUID).
+- `PUT /api/reports/:id` (Owner / Admin): Edit `Draft`, or explicitly correct & resubmit `Rejected` (`resubmit: true`).
+- `PATCH /api/reports/:id/status` (Role & team checked): Workflow transitions with mandatory `assignedTo` / `reason`.
 - `DELETE /api/reports/:id` (Owner / Admin): Deletes `Draft` reports only.
 
-## 5. Synchronization (`/api/sync`)
-- `POST /api/sync/reports` (Auth): Batch sync up to 50 local reports. Returns per-item outcomes (`SYNCED`, `DUPLICATE_IDEMPOTENT`, `CONFLICT`, `FAILED`) and `serverUpdates`.
-- `GET /api/sync/status` (Auth): Sync log aggregate counters and last sync timestamp.
-- `GET /api/sync/logs` (Auth): Paginated sync logs (scoped to user unless `ADMIN`).
-
-## 6. Activities (`/api/activities`)
-- `GET /api/activities` (Auth): Role-scoped activity audit stream.
-- `GET /api/activities/:reportId` (Auth): Activity stream for a specific report.
-
-## 7. Dashboards (`/api/dashboard`)
-- `GET /api/dashboard/worker` (`FIELD_WORKER | ADMIN`)
-- `GET /api/dashboard/coordinator` (`COORDINATOR | ADMIN`)
-- `GET /api/dashboard/admin` (`ADMIN`)
+## 5. Synchronization, Activities & Dashboards
+- `POST /api/sync/reports`, `GET /api/sync/status`, `GET /api/sync/logs`
+- `GET /api/activities`, `GET /api/activities/:reportId`
+- `GET /api/dashboard/worker`, `GET /api/dashboard/coordinator`, `GET /api/dashboard/admin`

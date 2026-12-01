@@ -15,7 +15,7 @@ const workerUser: UserProfile = {
   fullName: 'Amina Worker',
   email: 'amina@test.org',
   role: 'FIELD_WORKER',
-  accountStatus: 'ACTIVE',
+  accountStatus: 'APPROVED',
 };
 
 describe('Offline IndexedDB Storage & Synchronization Engine', () => {
@@ -43,7 +43,6 @@ describe('Offline IndexedDB Storage & Synchronization Engine', () => {
     expect(created.localId).toBeTruthy();
     expect(created.syncStatus).toBe('PENDING');
 
-    // Attempt sync while offline -> safely skipped, report & queue preserved
     const offlineSummary = await runSynchronization(workerUser);
     expect(offlineSummary.skippedReason).toBe('Device is offline');
 
@@ -112,7 +111,6 @@ describe('Offline IndexedDB Storage & Synchronization Engine', () => {
       reportedAt: new Date().toISOString(),
     });
 
-    // Simulate interrupted browser close mid-sync
     const q = await db.syncQueue.where('localId').equals(created.localId).first();
     await db.syncQueue.update(q!.id!, { status: 'SYNCING' });
     await db.reports.update(created.localId, { syncStatus: 'SYNCING' });
@@ -121,7 +119,6 @@ describe('Offline IndexedDB Storage & Synchronization Engine', () => {
     expect(recoveredCount).toBe(1);
     expect((await db.reports.get(created.localId))?.syncStatus).toBe('PENDING');
 
-    // Simulate server failure during sync
     vi.spyOn(connectivityMod, 'probeConnectivity').mockResolvedValue('online');
     vi.spyOn(syncApi, 'syncBatch').mockRejectedValue(new Error('503 Service Unavailable'));
     vi.spyOn(reportsApi, 'list').mockResolvedValue({ items: [], meta: {} });
@@ -164,7 +161,8 @@ describe('Offline IndexedDB Storage & Synchronization Engine', () => {
           localId: created.localId,
           outcome: 'CONFLICT',
           errorCode: 'SYNC_CONFLICT',
-          message: 'Server report is already "Assigned" (coordinator-controlled). Server state preserved.',
+          message:
+            'Server report is already "Assigned" (coordinator-controlled). Server state preserved.',
           report: {
             _id: '607f1f77bcf86cd799439055',
             localId: created.localId,

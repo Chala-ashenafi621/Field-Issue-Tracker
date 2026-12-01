@@ -1,13 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, HardDrive, Lock, Mail } from 'lucide-react';
+import { AlertCircle, Clock, HardDrive, Lock, Mail, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ConnectivityBadge } from '../../components/common/ConnectivityBadge';
+import { AccountStatusBadge } from '../../components/ui/Badge';
+import { FadeSlideUp } from '../../components/ui/MotionPrimitives';
 import { useAuth } from '../../context/AuthContext';
 import { useSync } from '../../context/SyncContext';
 import { getHomePathForRole } from '../../routes/ProtectedRoute';
-import { getApiErrorMessage } from '../../services/api';
+import { getApiErrorMessage, getApiErrorMeta } from '../../services/api';
+import type { AccountStatus } from '../../types';
 import { loginFormSchema, type LoginFormValues } from '../../validation/schemas';
 
 export function LoginPage() {
@@ -15,6 +18,10 @@ export function LoginPage() {
   const { connectivity } = useSync();
   const navigate = useNavigate();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [accountFeedback, setAccountFeedback] = useState<{
+    status: AccountStatus;
+    reason?: string;
+  } | null>(null);
 
   const {
     register,
@@ -25,34 +32,49 @@ export function LoginPage() {
   });
 
   if (user) {
+    if (user.mustChangePassword) {
+      return <Navigate to="/change-initial-password" replace />;
+    }
     return <Navigate to={getHomePathForRole(user.role)} replace />;
   }
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
+    setAccountFeedback(null);
     try {
       const authenticated = await login(values.email, values.password);
-      navigate(getHomePathForRole(authenticated.role), { replace: true });
+      if (authenticated.mustChangePassword) {
+        navigate('/change-initial-password', { replace: true });
+      } else {
+        navigate(getHomePathForRole(authenticated.role), { replace: true });
+      }
     } catch (err) {
+      const meta = getApiErrorMeta(err);
+      if (meta.accountStatus) {
+        setAccountFeedback({
+          status: meta.accountStatus,
+          reason: meta.rejectionReason,
+        });
+      }
       setServerError(getApiErrorMessage(err, 'Unable to sign in. Check your credentials.'));
     }
   };
 
   return (
     <div className="flex min-h-screen flex-col justify-center bg-slate-50 px-4 py-12 dark:bg-slate-950 sm:px-6 lg:px-8">
-      <div className="mx-auto w-full max-w-md">
+      <FadeSlideUp className="mx-auto w-full max-w-md">
         <div className="mb-6 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
+          <Link to="/" className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-navy-900 font-bold text-white shadow-sm">
               FT
             </div>
             <div>
-              <h1 className="text-lg font-bold text-slate-900 dark:text-white">FieldTracker</h1>
+              <h1 className="text-lg font-bold text-slate-900 dark:text-white">FieldTrack</h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Offline Field Issue Tracker
               </p>
             </div>
-          </div>
+          </Link>
           <ConnectivityBadge />
         </div>
 
@@ -72,7 +94,30 @@ export function LoginPage() {
             </div>
           )}
 
-          {serverError && (
+          {accountFeedback && (
+            <div
+              role="status"
+              className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  {accountFeedback.status === 'PENDING_APPROVAL' ? (
+                    <Clock className="h-4 w-4" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4" />
+                  )}
+                  Account Status
+                </span>
+                <AccountStatusBadge status={accountFeedback.status} />
+              </div>
+              <p className="mt-2 leading-relaxed">{serverError}</p>
+              {accountFeedback.reason && (
+                <p className="mt-1 font-medium">Reason: {accountFeedback.reason}</p>
+              )}
+            </div>
+          )}
+
+          {serverError && !accountFeedback && (
             <div
               role="alert"
               className="mt-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
@@ -109,12 +154,20 @@ export function LoginPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="password"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="password"
+                  className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-brand-600 hover:underline dark:text-blue-400"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
               <div className="relative mt-1.5">
                 <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
@@ -136,23 +189,23 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500/40 disabled:opacity-60"
+              className="w-full rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500/40 disabled:opacity-60"
             >
               {isSubmitting ? 'Signing in...' : 'Sign in'}
             </button>
           </form>
 
           <div className="mt-6 border-t border-slate-200 pt-5 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
-            New field worker?{' '}
+            Need an account?{' '}
             <Link
               to="/register"
               className="font-semibold text-brand-600 hover:text-brand-700 dark:text-blue-400"
             >
-              Create a Field Worker account
+              Register as Field Worker or Coordinator
             </Link>
           </div>
         </div>
-      </div>
+      </FadeSlideUp>
     </div>
   );
 }

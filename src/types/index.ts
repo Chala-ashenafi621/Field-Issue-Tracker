@@ -1,7 +1,13 @@
 export const ROLES = ['FIELD_WORKER', 'COORDINATOR', 'ADMIN'] as const;
 export type UserRole = (typeof ROLES)[number];
 
-export const ACCOUNT_STATUSES = ['ACTIVE', 'INACTIVE'] as const;
+export const ACCOUNT_STATUSES = [
+  'PENDING_APPROVAL',
+  'APPROVED',
+  'REJECTED',
+  'SUSPENDED',
+  'INACTIVE',
+] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
 export const REPORT_CATEGORIES = [
@@ -33,15 +39,43 @@ export type SyncStatus = (typeof SYNC_STATUSES)[number];
 
 export type ConnectivityState = 'online' | 'offline' | 'connecting' | 'server_unavailable';
 
+export interface AccountStatusHistoryEntry {
+  previousStatus: AccountStatus | null;
+  newStatus: AccountStatus;
+  changedBy?: string | { _id: string; fullName: string } | null;
+  reason?: string;
+  assignedCoordinator?: string | { _id: string; fullName: string } | null;
+  changedAt: string;
+}
+
 export interface UserProfile {
   _id: string;
   fullName: string;
   email: string;
   role: UserRole;
   accountStatus: AccountStatus;
+  assignedCoordinator?: {
+    _id: string;
+    fullName: string;
+    email?: string;
+    role?: UserRole;
+    accountStatus?: AccountStatus;
+  } | string | null;
+  approvedBy?: { _id: string; fullName: string } | string | null;
+  approvalDate?: string | null;
+  rejectedBy?: { _id: string; fullName: string } | string | null;
+  rejectionDate?: string | null;
+  rejectionReason?: string;
+  mustChangePassword?: boolean;
+  accountStatusHistory?: AccountStatusHistoryEntry[];
   lastLoginAt?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ApprovedCoordinatorOption {
+  _id: string;
+  fullName: string;
 }
 
 export interface StatusHistoryEntry {

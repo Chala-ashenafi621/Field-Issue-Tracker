@@ -18,9 +18,11 @@ export function getHomePathForRole(role: UserRole): string {
 export function ProtectedRoute({
   children,
   allowedRoles,
+  allowPasswordChangePending = false,
 }: {
   children: ReactNode;
   allowedRoles?: UserRole[];
+  allowPasswordChangePending?: boolean;
 }) {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -38,6 +40,14 @@ export function ProtectedRoute({
 
   if (!user) {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  }
+
+  if (user.accountStatus !== 'APPROVED') {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (user.mustChangePassword && !allowPasswordChangePending) {
+    return <Navigate to="/change-initial-password" replace />;
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {

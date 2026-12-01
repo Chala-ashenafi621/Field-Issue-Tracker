@@ -1,5 +1,5 @@
 import { Shield, UserCircle } from 'lucide-react';
-import { RoleBadge } from '../../components/ui/Badge';
+import { AccountStatusBadge, RoleBadge } from '../../components/ui/Badge';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { formatDateTime } from '../../utils/format';
@@ -7,6 +7,11 @@ import { formatDateTime } from '../../utils/format';
 export function ProfilePage() {
   const { user, isOfflineSession, offlineSessionExpiresAt } = useAuth();
   if (!user) return null;
+
+  const coordName =
+    user.assignedCoordinator && typeof user.assignedCoordinator === 'object'
+      ? user.assignedCoordinator.fullName
+      : null;
 
   return (
     <DashboardLayout title="My Profile">
@@ -19,11 +24,9 @@ export function ProfilePage() {
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">{user.fullName}</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400">{user.email}</p>
-              <div className="mt-1.5 flex items-center gap-2">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <RoleBadge role={user.role} />
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                  {user.accountStatus}
-                </span>
+                <AccountStatusBadge status={user.accountStatus} />
               </div>
             </div>
           </div>
@@ -36,6 +39,16 @@ export function ProfilePage() {
             <div>
               <dt className="text-xs text-slate-500">Last Online Login</dt>
               <dd className="mt-0.5">{formatDateTime(user.lastLoginAt)}</dd>
+            </div>
+            {coordName && (
+              <div>
+                <dt className="text-xs text-slate-500">Assigned Coordinator</dt>
+                <dd className="mt-0.5 font-medium">{coordName}</dd>
+              </div>
+            )}
+            <div>
+              <dt className="text-xs text-slate-500">Approval Date</dt>
+              <dd className="mt-0.5">{formatDateTime(user.approvalDate)}</dd>
             </div>
             <div>
               <dt className="text-xs text-slate-500">Session Mode</dt>
@@ -53,9 +66,8 @@ export function ProfilePage() {
         <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-800 dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-300">
           <Shield className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Role changes and account status updates are strictly controlled by Administrators and
-            enforced on the backend API. Offline access only caches minimal profile metadata for
-            continuing field work within the configured TTL.
+            Account approval, Coordinator assignment, and suspension policies are enforced on the
+            backend API. Offline access caches minimal profile metadata within the configured TTL.
           </p>
         </div>
       </div>

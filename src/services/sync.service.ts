@@ -10,6 +10,7 @@ import { Report } from '../models/Report.js';
 import { SyncLog } from '../models/SyncLog.js';
 import { reportRepository } from '../repositories/report.repository.js';
 import { syncLogRepository } from '../repositories/syncLog.repository.js';
+import { userRepository } from '../repositories/user.repository.js';
 import { activityService } from './activity.service.js';
 
 export interface SyncItemInput {
@@ -356,13 +357,17 @@ export const syncService = {
       metadata: { total: results.length, failedCount },
     });
 
-    // Fetch authoritative server state for the user's reports (or all non-draft for coordinator/admin)
-    const queryFilter =
-      actor.role === 'FIELD_WORKER'
-        ? { createdBy: actor.id }
-        : actor.role === 'COORDINATOR'
-          ? { status: { $ne: 'Draft' } }
-          : {};
+    // Fetch authoritative server state scoped to user role/team
+    let queryFilter: Record<string, unknown> = {};
+    if (actor.role === 'FIELD_WORKER') {
+      queryFilter = { createdBy: actor.id };
+    } else if (actor.role === 'COORDINATOR') {
+      const teamIds = await userRepository.findTeamWorkerIds(actor.id);
+      queryFilter = {
+        status: { $ne: 'Draft' },
+        $or: [{ createdBy: { $in: teamIds } }, { assignedTo: actor.id }],
+      };
+    }
 
     const serverReports = await Report.find(queryFilter)
       .populate('createdBy', 'fullName email role')
@@ -405,6 +410,26 @@ export const syncService = {
     page: number,
     limit: number
   ) {
+    if (actor.role === 'COORDINATOR') {
+      const teamIds = await userRepository.findTeamWorkerIds(actor.id);
+      const query: Record<string, unknown> = {
+        userId: { $in: [...teamIds, actor.id] },
+      };
+      if (filter.result) query.result = filter.result;
+      const skip = (page - 1) * limit;
+      const [items, total] = await Promise.all([
+        SyncLog.find(query)
+          .populate('userId', 'fullName email role')
+          .populate('reportId', 'localId category status')
+          .sort({ timestamp: -1 })
+          .skip(skip)
+          .limit(limit)
+          .exec(),
+        SyncLog.countDocuments(query).exec(),
+      ]);
+      return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
+    }
+
     return syncLogRepository.list(
       {
         userId: actor.role === 'ADMIN' ? undefined : actor.id,

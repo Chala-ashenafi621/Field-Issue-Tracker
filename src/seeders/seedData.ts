@@ -1,8 +1,10 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { env } from '../config/env.js';
+import { bootstrapInitialAdmin } from '../config/bootstrapAdmin.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
+import { env } from '../config/env.js';
 import { Activity } from '../models/Activity.js';
+import { PasswordResetToken } from '../models/PasswordResetToken.js';
 import { Report } from '../models/Report.js';
 import { SyncLog } from '../models/SyncLog.js';
 import { User } from '../models/User.js';
@@ -26,7 +28,12 @@ export async function runSeed() {
     );
   }
 
-  const adminCreds = getRequiredSeedCreds('SEED_ADMIN');
+  if (!env.adminEmail || !env.adminInitialPassword) {
+    throw new Error(
+      'Missing ADMIN_EMAIL or ADMIN_INITIAL_PASSWORD environment variables for initial Administrator.'
+    );
+  }
+
   const coordCreds = getRequiredSeedCreds('SEED_COORDINATOR');
   const worker1Creds = getRequiredSeedCreds('SEED_WORKER1');
   const worker2Creds = getRequiredSeedCreds('SEED_WORKER2');
@@ -35,55 +42,124 @@ export async function runSeed() {
 
   const existingUsers = await User.countDocuments();
   if (existingUsers > 0) {
-    console.log('Database already has users. Clearing development collections for clean re-seed...');
+    console.log('Clearing development collections for clean re-seed...');
     await Promise.all([
       Activity.deleteMany({}),
       SyncLog.deleteMany({}),
+      PasswordResetToken.deleteMany({}),
       Report.deleteMany({}),
       User.deleteMany({}),
     ]);
   }
 
-  const [adminHash, coordHash, w1Hash, w2Hash] = await Promise.all([
-    bcrypt.hash(adminCreds.password, 12),
+  await bootstrapInitialAdmin();
+  const admin = await User.findOne({ role: 'ADMIN' }).exec();
+  if (!admin) {
+    throw new Error('Failed to bootstrap initial Administrator');
+  }
+
+  const [coordHash, w1Hash, w2Hash] = await Promise.all([
     bcrypt.hash(coordCreds.password, 12),
     bcrypt.hash(worker1Creds.password, 12),
     bcrypt.hash(worker2Creds.password, 12),
   ]);
 
-  const [admin, coordinator, worker1, worker2] = await User.create([
-    {
-      fullName: adminCreds.name,
-      email: adminCreds.email,
-      passwordHash: adminHash,
-      role: 'ADMIN',
-      accountStatus: 'ACTIVE',
-    },
-    {
-      fullName: coordCreds.name,
-      email: coordCreds.email,
-      passwordHash: coordHash,
-      role: 'COORDINATOR',
-      accountStatus: 'ACTIVE',
-    },
+  const now = new Date();
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 60 * 60 * 1000);
+
+  const coordinator = await User.create({
+    fullName: coordCreds.name,
+    email: coordCreds.email,
+    passwordHash: coordHash,
+    role: 'COORDINATOR',
+    accountStatus: 'APPROVED',
+    approvedBy: admin._id,
+    approvalDate: hoursAgo(80),
+    accountStatusHistory: [
+      {
+        previousStatus: 'PENDING_APPROVAL',
+        newStatus: 'APPROVED',
+        changedBy: admin._id,
+        reason: 'Approved District Coordinator for development seed',
+        changedAt: hoursAgo(80),
+      },
+    ],
+  });
+
+  const [worker1, worker2, pendingCoord, pendingWorker] = await User.create([
     {
       fullName: worker1Creds.name,
       email: worker1Creds.email,
       passwordHash: w1Hash,
       role: 'FIELD_WORKER',
-      accountStatus: 'ACTIVE',
+      accountStatus: 'APPROVED',
+      assignedCoordinator: coordinator._id,
+      approvedBy: coordinator._id,
+      approvalDate: hoursAgo(76),
+      accountStatusHistory: [
+        {
+          previousStatus: 'PENDING_APPROVAL',
+          newStatus: 'APPROVED',
+          changedBy: coordinator._id,
+          assignedCoordinator: coordinator._id,
+          reason: 'Approved by District Coordinator',
+          changedAt: hoursAgo(76),
+        },
+      ],
     },
     {
       fullName: worker2Creds.name,
       email: worker2Creds.email,
       passwordHash: w2Hash,
       role: 'FIELD_WORKER',
-      accountStatus: 'ACTIVE',
+      accountStatus: 'APPROVED',
+      assignedCoordinator: coordinator._id,
+      approvedBy: admin._id,
+      approvalDate: hoursAgo(76),
+      accountStatusHistory: [
+        {
+          previousStatus: 'PENDING_APPROVAL',
+          newStatus: 'APPROVED',
+          changedBy: admin._id,
+          assignedCoordinator: coordinator._id,
+          reason: 'Approved by Administrator',
+          changedAt: hoursAgo(76),
+        },
+      ],
+    },
+    {
+      fullName: 'Pending South Coordinator',
+      email: 'pending.coord@nilepixel.local',
+      passwordHash: coordHash,
+      role: 'COORDINATOR',
+      accountStatus: 'PENDING_APPROVAL',
+      accountStatusHistory: [
+        {
+          previousStatus: null,
+          newStatus: 'PENDING_APPROVAL',
+          reason: 'Awaiting Administrator approval',
+          changedAt: hoursAgo(5),
+        },
+      ],
+    },
+    {
+      fullName: 'Pending Field Technician',
+      email: 'pending.worker@nilepixel.local',
+      passwordHash: w1Hash,
+      role: 'FIELD_WORKER',
+      accountStatus: 'PENDING_APPROVAL',
+      assignedCoordinator: coordinator._id,
+      accountStatusHistory: [
+        {
+          previousStatus: null,
+          newStatus: 'PENDING_APPROVAL',
+          assignedCoordinator: coordinator._id,
+          reason: 'Awaiting Coordinator or Administrator approval',
+          changedAt: hoursAgo(3),
+        },
+      ],
     },
   ]);
-
-  const now = new Date();
-  const hoursAgo = (h: number) => new Date(now.getTime() - h * 60 * 60 * 1000);
 
   const reports = await Report.create([
     {
@@ -202,9 +278,23 @@ export async function runSeed() {
     {
       actorId: admin._id,
       actorRole: 'ADMIN',
-      action: 'USER_CREATED',
-      description: 'Development seed initialized administrator, coordinator, and field worker accounts',
-      timestamp: hoursAgo(75),
+      action: 'USER_APPROVED',
+      description: `Administrator approved Coordinator ${coordinator.fullName}`,
+      timestamp: hoursAgo(80),
+    },
+    {
+      actorId: pendingCoord._id,
+      actorRole: 'COORDINATOR',
+      action: 'USER_REGISTERED',
+      description: `New Coordinator ${pendingCoord.fullName} registered and is awaiting Administrator approval`,
+      timestamp: hoursAgo(5),
+    },
+    {
+      actorId: pendingWorker._id,
+      actorRole: 'FIELD_WORKER',
+      action: 'USER_REGISTERED',
+      description: `New Field Worker ${pendingWorker.fullName} registered under ${coordinator.fullName} (pending approval)`,
+      timestamp: hoursAgo(3),
     },
     {
       reportId: reports[0]._id,
@@ -245,7 +335,9 @@ export async function runSeed() {
   );
 
   console.log('Development seed completed:');
-  console.log(`- Users created: 4 (Admin: ${admin.email}, Coordinator: ${coordinator.email}, Workers: ${worker1.email}, ${worker2.email})`);
+  console.log(`- Initial Admin: ${admin.email} (mustChangePassword: true)`);
+  console.log(`- Approved Coordinator: ${coordinator.email} | Pending Coordinator: ${pendingCoord.email}`);
+  console.log(`- Approved Workers: ${worker1.email}, ${worker2.email} | Pending Worker: ${pendingWorker.email}`);
   console.log(`- Sample reports created: ${reports.length}`);
 
   await disconnectDatabase();

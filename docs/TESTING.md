@@ -14,6 +14,13 @@
   - RBAC enforcement across `FIELD_WORKER`, `COORDINATOR`, and `ADMIN`
   - Idempotent report creation via `localId`, workflow transition validation, mandatory rejection reasons
   - Offline batch sync idempotency (`DUPLICATE_IDEMPOTENT`) and server-authoritative conflict detection (`CONFLICT`)
+- `tests/approval-and-recovery.test.ts`:
+  - Coordinator registration -> `PENDING_APPROVAL` -> blocked login -> Admin approval -> login & dashboard access
+  - Field Worker registration under approved Coordinator -> `PENDING_APPROVAL` -> assigned Coordinator approval -> reporting access
+  - Cross-team Coordinator isolation (cannot approve or view another Coordinator's workers or reports)
+  - Administrator transfer of workers between Coordinators
+  - Rejected/suspended account blocks with rejection reasons & initial Admin mandatory password change
+  - Forgot-password `503 EMAIL_NOT_CONFIGURED` check, SHA-256 token hashing, expiration, single-use invalidation, and JWT session revocation
 - `tests/security-and-workflows.test.ts`:
   - Cross-worker ownership protection (read, edit, delete)
   - Coordinator privacy boundary for `Draft` reports

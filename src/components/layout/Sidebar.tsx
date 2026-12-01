@@ -43,6 +43,7 @@ const WORKER_NAV: NavItem[] = [
 
 const COORDINATOR_NAV: NavItem[] = [
   { label: 'Overview', to: '/coordinator', icon: LayoutDashboard, end: true },
+  { label: 'Team Workers', to: '/coordinator/team', icon: Users },
   { label: 'All Reports', to: '/coordinator/reports', icon: FileText },
   { label: 'Pending Review', to: '/coordinator/pending', icon: Clock },
   { label: 'Assigned Reports', to: '/coordinator/assigned', icon: UserCheck },
@@ -51,6 +52,7 @@ const COORDINATOR_NAV: NavItem[] = [
   { label: 'Rejected', to: '/coordinator/rejected', icon: XCircle },
   { label: 'Activity History', to: '/coordinator/activities', icon: Activity },
   { label: 'Profile', to: '/coordinator/profile', icon: UserCircle },
+  { label: 'Settings', to: '/coordinator/settings', icon: Settings },
 ];
 
 const ADMIN_NAV: NavItem[] = [

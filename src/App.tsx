@@ -1,5 +1,6 @@
+import { MotionConfig } from 'framer-motion';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
 import { SyncProvider } from './context/SyncContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AdminActivitiesPage } from './pages/admin/AdminActivitiesPage';
@@ -8,35 +9,44 @@ import { AdminHealthPage } from './pages/admin/AdminHealthPage';
 import { AdminReportsPage } from './pages/admin/AdminReportsPage';
 import { AdminSyncPage } from './pages/admin/AdminSyncPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
+import { ChangeInitialPasswordPage } from './pages/auth/ChangeInitialPasswordPage';
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { UnauthorizedPage } from './pages/auth/UnauthorizedPage';
 import { ProfilePage } from './pages/common/ProfilePage';
 import { SettingsPage } from './pages/common/SettingsPage';
 import { CoordinatorActivitiesPage } from './pages/coordinator/CoordinatorActivitiesPage';
 import { CoordinatorDashboardPage } from './pages/coordinator/CoordinatorDashboardPage';
 import { CoordinatorReportsPage } from './pages/coordinator/CoordinatorReportsPage';
+import { CoordinatorTeamPage } from './pages/coordinator/CoordinatorTeamPage';
+import { LandingPage } from './pages/public/LandingPage';
 import { WorkerActivitiesPage } from './pages/worker/WorkerActivitiesPage';
 import { WorkerCreateReportPage } from './pages/worker/WorkerCreateReportPage';
 import { WorkerDashboardPage } from './pages/worker/WorkerDashboardPage';
 import { WorkerReportsPage } from './pages/worker/WorkerReportsPage';
 import { WorkerSyncPage } from './pages/worker/WorkerSyncPage';
-import { getHomePathForRole, ProtectedRoute } from './routes/ProtectedRoute';
-
-function RootRedirect() {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={getHomePathForRole(user.role)} replace />;
-}
+import { ProtectedRoute } from './routes/ProtectedRoute';
 
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<RootRedirect />} />
+      <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/unauthorized" element={<UnauthorizedPage />} />
+
+      <Route
+        path="/change-initial-password"
+        element={
+          <ProtectedRoute allowPasswordChangePending>
+            <ChangeInitialPasswordPage />
+          </ProtectedRoute>
+        }
+      />
 
       {/* Field Worker Routes */}
       <Route
@@ -114,10 +124,18 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/coordinator/team"
+        element={
+          <ProtectedRoute allowedRoles={['COORDINATOR']}>
+            <CoordinatorTeamPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/coordinator/reports"
         element={
           <ProtectedRoute allowedRoles={['COORDINATOR']}>
-            <CoordinatorReportsPage title="All Reports" />
+            <CoordinatorReportsPage title="Team Reports" />
           </ProtectedRoute>
         }
       />
@@ -174,6 +192,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['COORDINATOR']}>
             <ProfilePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/coordinator/settings"
+        element={
+          <ProtectedRoute allowedRoles={['COORDINATOR']}>
+            <SettingsPage />
           </ProtectedRoute>
         }
       />
@@ -252,22 +278,24 @@ export function AppRoutes() {
         }
       />
 
-      <Route path="*" element={<RootRedirect />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
 export function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <SyncProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        </SyncProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <MotionConfig reducedMotion="user">
+      <ThemeProvider>
+        <AuthProvider>
+          <SyncProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </SyncProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </MotionConfig>
   );
 }
 
