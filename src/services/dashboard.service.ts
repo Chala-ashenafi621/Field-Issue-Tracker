@@ -1,60 +1,102 @@
-import { getDatabaseStatus } from '../config/db.js';
-import { REPORT_CATEGORIES, REPORT_PRIORITIES } from '../constants/domain.js';
-import { Activity } from '../models/Activity.js';
-import { Report } from '../models/Report.js';
-import { SyncLog } from '../models/SyncLog.js';
-import { User } from '../models/User.js';
+import { and, count, desc, eq, inArray, isNotNull, ne, or } from 'drizzle-orm';
+import { getDatabaseStatus, getDb } from '../config/db.js';
+import {
+  REPORT_CATEGORIES,
+  REPORT_PRIORITIES,
+  REPORT_STATUSES,
+} from '../constants/domain.js';
+import { activities, reports, syncLogs, users } from '../db/schema.js';
+import { activityRepository } from '../repositories/activity.repository.js';
+import { reportRepository } from '../repositories/report.repository.js';
+import { syncLogRepository } from '../repositories/syncLog.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
 
 export const dashboardService = {
   async getWorkerDashboard(userId: string) {
+    const db = getDb();
+
     const [
       workerUser,
-      totalReports,
-      draftReports,
-      submittedReports,
-      assignedReports,
-      inProgressReports,
-      resolvedReports,
-      rejectedReports,
-      reopenedReports,
-      recentReports,
-      recentActivities,
+      totalRes,
+      draftRes,
+      submittedRes,
+      assignedRes,
+      inProgressRes,
+      resolvedRes,
+      rejectedRes,
+      reopenedRes,
+      recentReportRows,
+      recentActivityRows,
       priorityCounts,
     ] = await Promise.all([
-      userRepository.findById(userId),
-      Report.countDocuments({ createdBy: userId }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'Draft' }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'Submitted' }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'Assigned' }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'In Progress' }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'Resolved' }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'Rejected' }).exec(),
-      Report.countDocuments({ createdBy: userId, status: 'Reopened' }).exec(),
-      Report.find({ createdBy: userId })
-        .populate('assignedTo', 'fullName email')
-        .sort({ updatedAt: -1 })
-        .limit(6)
-        .exec(),
-      Activity.find({ actorId: userId }).sort({ timestamp: -1 }).limit(8).exec(),
+      userRepository.findSerializedById(userId),
+      db.select({ value: count() }).from(reports).where(eq(reports.createdById, userId)),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'Draft'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'Submitted'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'Assigned'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'In Progress'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'Resolved'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'Rejected'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(eq(reports.createdById, userId), eq(reports.status, 'Reopened'))),
+      db
+        .select()
+        .from(reports)
+        .where(eq(reports.createdById, userId))
+        .orderBy(desc(reports.updatedAt))
+        .limit(6),
+      db
+        .select()
+        .from(activities)
+        .where(eq(activities.actorId, userId))
+        .orderBy(desc(activities.timestamp))
+        .limit(8),
       Promise.all(
-        REPORT_PRIORITIES.map(async (priority) => ({
-          priority,
-          count: await Report.countDocuments({ createdBy: userId, priority }).exec(),
-        }))
+        REPORT_PRIORITIES.map(async (priority) => {
+          const rows = await db
+            .select({ value: count() })
+            .from(reports)
+            .where(and(eq(reports.createdById, userId), eq(reports.priority, priority)));
+          return { priority, count: Number(rows[0]?.value ?? 0) };
+        })
       ),
+    ]);
+
+    const [recentReports, recentActivities] = await Promise.all([
+      reportRepository.hydrateReports(recentReportRows),
+      activityRepository.hydrateActivities(recentActivityRows),
     ]);
 
     return {
       stats: {
-        totalReports,
-        draftReports,
-        submittedReports,
-        assignedReports,
-        inProgressReports,
-        resolvedReports,
-        rejectedReports,
-        reopenedReports,
+        totalReports: Number(totalRes[0]?.value ?? 0),
+        draftReports: Number(draftRes[0]?.value ?? 0),
+        submittedReports: Number(submittedRes[0]?.value ?? 0),
+        assignedReports: Number(assignedRes[0]?.value ?? 0),
+        inProgressReports: Number(inProgressRes[0]?.value ?? 0),
+        resolvedReports: Number(resolvedRes[0]?.value ?? 0),
+        rejectedReports: Number(rejectedRes[0]?.value ?? 0),
+        reopenedReports: Number(reopenedRes[0]?.value ?? 0),
       },
       assignedCoordinator: workerUser?.assignedCoordinator || null,
       priorityDistribution: priorityCounts,
@@ -64,118 +106,165 @@ export const dashboardService = {
   },
 
   async getCoordinatorDashboard(coordinatorId: string) {
+    const db = getDb();
     const teamWorkerIds = await userRepository.findTeamWorkerIds(coordinatorId);
-    const teamScope = {
-      status: { $ne: 'Draft' },
-      $or: [{ createdBy: { $in: teamWorkerIds } }, { assignedTo: coordinatorId }],
-    };
+    const teamAccessExpr =
+      teamWorkerIds.length > 0
+        ? or(inArray(reports.createdById, teamWorkerIds), eq(reports.assignedToId, coordinatorId))!
+        : eq(reports.assignedToId, coordinatorId);
+    const teamScope = and(ne(reports.status, 'Draft'), teamAccessExpr)!;
+    const teamUserIds = [...teamWorkerIds, coordinatorId];
 
     const [
-      totalTeamWorkers,
-      pendingWorkerApprovals,
-      approvedWorkers,
-      totalReports,
-      awaitingReview,
-      assigned,
-      inProgress,
-      resolved,
-      rejected,
-      reopened,
-      criticalPriority,
-      failedSyncCount,
-      latestSubmissions,
-      attentionReports,
+      totalTeamWorkersRes,
+      pendingWorkerApprovalsRes,
+      approvedWorkersRes,
+      totalReportsRes,
+      awaitingReviewRes,
+      assignedRes,
+      inProgressRes,
+      resolvedRes,
+      rejectedRes,
+      reopenedRes,
+      criticalPriorityRes,
+      failedSyncRes,
+      latestSubmissionRows,
+      attentionReportRows,
       pendingWorkersList,
       categoryBreakdown,
       priorityBreakdown,
-      recentActivities,
+      recentActivityRows,
     ] = await Promise.all([
-      User.countDocuments({ role: 'FIELD_WORKER', assignedCoordinator: coordinatorId }).exec(),
-      User.countDocuments({
-        role: 'FIELD_WORKER',
-        assignedCoordinator: coordinatorId,
-        accountStatus: 'PENDING_APPROVAL',
-      }).exec(),
-      User.countDocuments({
-        role: 'FIELD_WORKER',
-        assignedCoordinator: coordinatorId,
-        accountStatus: 'APPROVED',
-      }).exec(),
-      Report.countDocuments(teamScope).exec(),
-      Report.countDocuments({ ...teamScope, status: 'Submitted' }).exec(),
-      Report.countDocuments({ ...teamScope, status: 'Assigned' }).exec(),
-      Report.countDocuments({ ...teamScope, status: 'In Progress' }).exec(),
-      Report.countDocuments({ ...teamScope, status: 'Resolved' }).exec(),
-      Report.countDocuments({ ...teamScope, status: 'Rejected' }).exec(),
-      Report.countDocuments({ ...teamScope, status: 'Reopened' }).exec(),
-      Report.countDocuments({
-        ...teamScope,
-        status: { $nin: ['Draft', 'Resolved', 'Rejected'] },
-        priority: 'Critical',
-      }).exec(),
-      SyncLog.countDocuments({
-        userId: { $in: [...teamWorkerIds, coordinatorId] },
-        result: 'FAILED',
-      }).exec(),
-      Report.find({ ...teamScope, status: 'Submitted' })
-        .populate('createdBy', 'fullName email')
-        .sort({ createdAt: -1 })
-        .limit(6)
-        .exec(),
-      Report.find({
-        ...teamScope,
-        status: { $in: ['Submitted', 'Reopened', 'Assigned'] },
-        priority: { $in: ['Critical', 'High'] },
-      })
-        .populate('createdBy', 'fullName email')
-        .populate('assignedTo', 'fullName email')
-        .sort({ createdAt: -1 })
-        .limit(6)
-        .exec(),
-      User.find({
-        role: 'FIELD_WORKER',
-        assignedCoordinator: coordinatorId,
-        accountStatus: 'PENDING_APPROVAL',
-      })
-        .select('fullName email accountStatus createdAt')
-        .sort({ createdAt: -1 })
-        .limit(10)
-        .exec(),
+      db
+        .select({ value: count() })
+        .from(users)
+        .where(
+          and(eq(users.role, 'FIELD_WORKER'), eq(users.assignedCoordinatorId, coordinatorId))
+        ),
+      db
+        .select({ value: count() })
+        .from(users)
+        .where(
+          and(
+            eq(users.role, 'FIELD_WORKER'),
+            eq(users.assignedCoordinatorId, coordinatorId),
+            eq(users.accountStatus, 'PENDING_APPROVAL')
+          )
+        ),
+      db
+        .select({ value: count() })
+        .from(users)
+        .where(
+          and(
+            eq(users.role, 'FIELD_WORKER'),
+            eq(users.assignedCoordinatorId, coordinatorId),
+            eq(users.accountStatus, 'APPROVED')
+          )
+        ),
+      db.select({ value: count() }).from(reports).where(teamScope),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'Submitted'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'Assigned'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'In Progress'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'Resolved'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'Rejected'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'Reopened'))),
+      db
+        .select({ value: count() })
+        .from(reports)
+        .where(
+          and(
+            teamAccessExpr,
+            inArray(reports.status, ['Submitted', 'Assigned', 'In Progress', 'Reopened']),
+            eq(reports.priority, 'Critical')
+          )
+        ),
+      db
+        .select({ value: count() })
+        .from(syncLogs)
+        .where(and(inArray(syncLogs.userId, teamUserIds), eq(syncLogs.result, 'FAILED'))),
+      db
+        .select()
+        .from(reports)
+        .where(and(teamScope, eq(reports.status, 'Submitted')))
+        .orderBy(desc(reports.createdAt))
+        .limit(6),
+      db
+        .select()
+        .from(reports)
+        .where(
+          and(
+            teamScope,
+            inArray(reports.status, ['Submitted', 'Reopened', 'Assigned']),
+            inArray(reports.priority, ['Critical', 'High'])
+          )
+        )
+        .orderBy(desc(reports.createdAt))
+        .limit(6),
+      userRepository.listPendingWorkersForCoordinator(coordinatorId, 10),
       Promise.all(
-        REPORT_CATEGORIES.map(async (category) => ({
-          category,
-          count: await Report.countDocuments({ ...teamScope, category }).exec(),
-        }))
+        REPORT_CATEGORIES.map(async (category) => {
+          const rows = await db
+            .select({ value: count() })
+            .from(reports)
+            .where(and(teamScope, eq(reports.category, category)));
+          return { category, count: Number(rows[0]?.value ?? 0) };
+        })
       ),
       Promise.all(
-        REPORT_PRIORITIES.map(async (priority) => ({
-          priority,
-          count: await Report.countDocuments({ ...teamScope, priority }).exec(),
-        }))
+        REPORT_PRIORITIES.map(async (priority) => {
+          const rows = await db
+            .select({ value: count() })
+            .from(reports)
+            .where(and(teamScope, eq(reports.priority, priority)));
+          return { priority, count: Number(rows[0]?.value ?? 0) };
+        })
       ),
-      Activity.find({
-        $or: [{ actorId: coordinatorId }, { actorId: { $in: teamWorkerIds } }],
-      })
-        .populate('actorId', 'fullName role')
-        .sort({ timestamp: -1 })
-        .limit(10)
-        .exec(),
+      db
+        .select()
+        .from(activities)
+        .where(inArray(activities.actorId, teamUserIds))
+        .orderBy(desc(activities.timestamp))
+        .limit(10),
+    ]);
+
+    const [latestSubmissions, attentionReports, recentActivities] = await Promise.all([
+      reportRepository.hydrateReports(latestSubmissionRows),
+      reportRepository.hydrateReports(attentionReportRows),
+      activityRepository.hydrateActivities(recentActivityRows),
     ]);
 
     return {
       stats: {
-        totalTeamWorkers,
-        pendingWorkerApprovals,
-        approvedWorkers,
-        totalReports,
-        awaitingReview,
-        assigned,
-        inProgress,
-        resolved,
-        rejected,
-        reopened,
-        criticalPriority,
-        failedSyncCount,
+        totalTeamWorkers: Number(totalTeamWorkersRes[0]?.value ?? 0),
+        pendingWorkerApprovals: Number(pendingWorkerApprovalsRes[0]?.value ?? 0),
+        approvedWorkers: Number(approvedWorkersRes[0]?.value ?? 0),
+        totalReports: Number(totalReportsRes[0]?.value ?? 0),
+        awaitingReview: Number(awaitingReviewRes[0]?.value ?? 0),
+        assigned: Number(assignedRes[0]?.value ?? 0),
+        inProgress: Number(inProgressRes[0]?.value ?? 0),
+        resolved: Number(resolvedRes[0]?.value ?? 0),
+        rejected: Number(rejectedRes[0]?.value ?? 0),
+        reopened: Number(reopenedRes[0]?.value ?? 0),
+        criticalPriority: Number(criticalPriorityRes[0]?.value ?? 0),
+        failedSyncCount: Number(failedSyncRes[0]?.value ?? 0),
       },
       pendingWorkersList,
       latestSubmissions,
@@ -187,53 +276,53 @@ export const dashboardService = {
   },
 
   async getAdminDashboard() {
+    const db = getDb();
+
     const [
       userStats,
-      totalReports,
-      synchronizedReports,
-      failedSyncCount,
-      conflictSyncCount,
-      totalSyncLogs,
+      totalReportsRes,
+      synchronizedReportsRes,
+      failedSyncRes,
+      conflictSyncRes,
+      totalSyncLogsRes,
       pendingApprovals,
-      recentActivities,
-      recentSyncLogs,
+      recentActivityRows,
+      recentSyncLogRows,
       statusBreakdown,
     ] = await Promise.all([
       userRepository.getStats(),
-      Report.countDocuments().exec(),
-      Report.countDocuments({ lastSyncedAt: { $ne: null } }).exec(),
-      SyncLog.countDocuments({ result: 'FAILED' }).exec(),
-      SyncLog.countDocuments({ result: 'CONFLICT' }).exec(),
-      SyncLog.countDocuments().exec(),
-      User.find({ accountStatus: 'PENDING_APPROVAL' })
-        .populate('assignedCoordinator', 'fullName email')
-        .sort({ createdAt: -1 })
-        .limit(15)
-        .exec(),
-      Activity.find().populate('actorId', 'fullName email role').sort({ timestamp: -1 }).limit(12).exec(),
-      SyncLog.find()
-        .populate('userId', 'fullName email')
-        .sort({ timestamp: -1 })
-        .limit(10)
-        .exec(),
+      db.select({ value: count() }).from(reports),
+      db.select({ value: count() }).from(reports).where(isNotNull(reports.lastSyncedAt)),
+      db.select({ value: count() }).from(syncLogs).where(eq(syncLogs.result, 'FAILED')),
+      db.select({ value: count() }).from(syncLogs).where(eq(syncLogs.result, 'CONFLICT')),
+      db.select({ value: count() }).from(syncLogs),
+      userRepository.listPendingApprovals(15),
+      db.select().from(activities).orderBy(desc(activities.timestamp)).limit(12),
+      db.select().from(syncLogs).orderBy(desc(syncLogs.timestamp)).limit(10),
       Promise.all(
-        ['Draft', 'Submitted', 'Assigned', 'In Progress', 'Resolved', 'Rejected', 'Reopened'].map(
-          async (status) => ({
-            status,
-            count: await Report.countDocuments({ status }).exec(),
-          })
-        )
+        REPORT_STATUSES.map(async (status) => {
+          const rows = await db
+            .select({ value: count() })
+            .from(reports)
+            .where(eq(reports.status, status));
+          return { status, count: Number(rows[0]?.value ?? 0) };
+        })
       ),
+    ]);
+
+    const [recentActivities, recentSyncLogs] = await Promise.all([
+      activityRepository.hydrateActivities(recentActivityRows),
+      syncLogRepository.hydrateSyncLogs(recentSyncLogRows),
     ]);
 
     return {
       stats: {
         ...userStats,
-        totalReports,
-        synchronizedReports,
-        failedSyncCount,
-        conflictSyncCount,
-        totalSyncLogs,
+        totalReports: Number(totalReportsRes[0]?.value ?? 0),
+        synchronizedReports: Number(synchronizedReportsRes[0]?.value ?? 0),
+        failedSyncCount: Number(failedSyncRes[0]?.value ?? 0),
+        conflictSyncCount: Number(conflictSyncRes[0]?.value ?? 0),
+        totalSyncLogs: Number(totalSyncLogsRes[0]?.value ?? 0),
         databaseStatus: getDatabaseStatus(),
       },
       pendingApprovals,

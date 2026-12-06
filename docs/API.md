@@ -37,7 +37,8 @@ All endpoints require `requireAuth` + `requirePasswordUpdated`.
 - `PATCH /api/reports/:id/status` (Role & team checked): Workflow transitions with mandatory `assignedTo` / `reason`.
 - `DELETE /api/reports/:id` (Owner / Admin): Deletes `Draft` reports only.
 
-## 5. Synchronization, Activities & Dashboards
+## 5. Synchronization, Activities, Notifications & Dashboards
 - `POST /api/sync/reports`, `GET /api/sync/status`, `GET /api/sync/logs`
 - `GET /api/activities`, `GET /api/activities/:reportId`
+- `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
 - `GET /api/dashboard/worker`, `GET /api/dashboard/coordinator`, `GET /api/dashboard/admin`

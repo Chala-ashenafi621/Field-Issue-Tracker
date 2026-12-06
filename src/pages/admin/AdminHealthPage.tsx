@@ -40,7 +40,7 @@ export function AdminHealthPage() {
         <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Backend & MongoDB Connectivity
+              Backend & PostgreSQL Connectivity
             </h2>
             <p className="text-xs text-slate-500">
               Last probe: {health ? formatDateTime(health.timestamp) : 'Unavailable'}
@@ -63,7 +63,7 @@ export function AdminHealthPage() {
             tone={health?.status === 'ok' ? 'green' : 'red'}
           />
           <StatCard
-            label="MongoDB Status"
+            label="PostgreSQL Status"
             value={health?.database || 'disconnected'}
             icon={Database}
             tone={health?.database === 'connected' ? 'green' : 'red'}

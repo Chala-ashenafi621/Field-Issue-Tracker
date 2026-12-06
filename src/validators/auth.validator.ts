@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-const objectIdRegex = /^[a-f\d]{24}$/i;
-
 const strongPasswordSchema = z
   .string()
   .min(8, 'Password must be at least 8 characters')
@@ -18,7 +16,7 @@ export const registerSchema = z
     role: z.enum(['FIELD_WORKER', 'COORDINATOR']).default('FIELD_WORKER'),
     assignedCoordinatorId: z
       .string()
-      .regex(objectIdRegex, 'Please select a valid approved Coordinator')
+      .uuid('Please select a valid approved Coordinator')
       .optional(),
   })
   .superRefine((data, ctx) => {

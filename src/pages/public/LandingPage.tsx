@@ -53,7 +53,7 @@ const FEATURES = [
     icon: RefreshCw,
     title: 'Automatic Data Synchronization',
     description:
-      'Health-probed connectivity automatically pushes queued reports to MongoDB with UUID idempotency and backoff.',
+      'Health-probed connectivity automatically pushes queued reports to PostgreSQL with UUID idempotency and backoff.',
   },
   {
     icon: UserCheck,
@@ -104,7 +104,7 @@ const HOW_IT_WORKS = [
     step: '03',
     title: 'Synchronize and Assign',
     detail:
-      'When connectivity returns, pending reports upload automatically to MongoDB and enter the Coordinator queue.',
+      'When connectivity returns, pending reports upload automatically to PostgreSQL and enter the Coordinator queue.',
   },
   {
     step: '04',
@@ -121,7 +121,7 @@ const FAQS = [
   },
   {
     q: 'How does FieldTrack avoid duplicate reports during unstable connections?',
-    a: 'The MongoDB Reports collection enforces a unique index on each report’s localId UUID. If a network drop interrupts synchronization and the client retries, the backend detects the existing record and returns an idempotent confirmation without duplicating data.',
+    a: 'The PostgreSQL reports table enforces a unique index on each report’s local_id UUID. If a network drop interrupts synchronization and the client retries, the backend detects the existing record and returns an idempotent confirmation without duplicating data.',
   },
   {
     q: 'How does the account approval hierarchy work?',
@@ -393,7 +393,7 @@ export function LandingPage() {
                 <span>•</span>
                 <span className="inline-flex items-center gap-1.5">
                   <HardDrive className="h-3.5 w-3.5 text-indigo-600" />
-                  IndexedDB + MongoDB Persistence
+                  IndexedDB + PostgreSQL Persistence
                 </span>
               </div>
             </FadeSlideUp>
@@ -656,7 +656,7 @@ export function LandingPage() {
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  Pending queue uploads idempotently to MongoDB
+                  Pending queue uploads idempotently to PostgreSQL
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -778,7 +778,7 @@ export function LandingPage() {
             </h3>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
               Approve Coordinators, assign or transfer Field Workers across teams, suspend unsafe
-              accounts, and inspect global sync logs and MongoDB health.
+              accounts, and inspect global sync logs and PostgreSQL health.
             </p>
           </StaggerItem>
         </StaggerContainer>

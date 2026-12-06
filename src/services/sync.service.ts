@@ -1,17 +1,15 @@
-import mongoose from 'mongoose';
-import { withOptionalTransaction } from '../config/db.js';
+import { withTransaction } from '../config/db.js';
 import type {
   ReportCategory,
   ReportPriority,
   ReportStatus,
   UserRole,
 } from '../constants/domain.js';
-import { Report } from '../models/Report.js';
-import { SyncLog } from '../models/SyncLog.js';
-import { reportRepository } from '../repositories/report.repository.js';
+import { reportRepository, type ReportFilter } from '../repositories/report.repository.js';
 import { syncLogRepository } from '../repositories/syncLog.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
 import { activityService } from './activity.service.js';
+import { notificationService } from './notification.service.js';
 
 export interface SyncItemInput {
   localId: string;
@@ -39,13 +37,6 @@ export interface SyncItemResult {
   message: string;
 }
 
-function getOwnerId(createdBy: unknown): string {
-  if (createdBy && typeof createdBy === 'object' && '_id' in createdBy) {
-    return String((createdBy as { _id: unknown })._id);
-  }
-  return String(createdBy);
-}
-
 export const syncService = {
   async syncReportsBatch(
     actor: { id: string; role: UserRole },
@@ -67,7 +58,6 @@ export const syncService = {
         const existing = await reportRepository.findByLocalId(item.localId);
 
         if (!existing) {
-          // New offline report: only Draft or Submitted allowed from client
           const safeInitialStatus: 'Draft' | 'Submitted' =
             item.status === 'Draft' ? 'Draft' : 'Submitted';
 
@@ -92,7 +82,7 @@ export const syncService = {
           const resolvedTitle =
             item.title?.trim() || `${item.category} Issue — ${item.location}`.slice(0, 160);
 
-          const created = await withOptionalTransaction(async (session) => {
+          const created = await withTransaction(async (tx) => {
             const report = await reportRepository.create(
               {
                 localId: item.localId,
@@ -105,64 +95,61 @@ export const syncService = {
                 photoDataUrl: item.photoDataUrl,
                 photoName: item.photoName,
                 reportedAt: item.reportedAt,
-                createdBy: new mongoose.Types.ObjectId(actor.id),
-                assignedTo: null,
+                createdById: actor.id,
+                assignedToId: null,
                 version: 1,
                 lastSyncedAt: now,
-                statusHistory: [
-                  {
-                    previousStatus: null,
-                    newStatus: safeInitialStatus,
-                    changedBy: new mongoose.Types.ObjectId(actor.id),
-                    changedAt: now,
-                  },
-                ],
+                statusHistoryEntry: {
+                  previousStatus: null,
+                  newStatus: safeInitialStatus,
+                  changedById: actor.id,
+                  changedAt: now,
+                },
               },
-              session
+              tx
             );
 
             await syncLogRepository.create(
               {
                 reportLocalId: item.localId,
-                reportId: report._id,
+                reportId: report.id,
                 userId: actor.id,
                 operation: item.operation,
                 result: 'SUCCESS',
                 attemptCount: item.attemptCount,
               },
-              session
+              tx
             );
 
             await activityService.record(
               {
-                reportId: report._id,
+                reportId: report.id,
                 actorId: actor.id,
                 actorRole: actor.role,
                 action: safeInitialStatus === 'Submitted' ? 'REPORT_SUBMITTED' : 'REPORT_CREATED',
                 description: `Synchronized offline ${safeInitialStatus.toLowerCase()} report (${item.category})`,
                 metadata: { localId: item.localId, attemptCount: item.attemptCount },
               },
-              session
+              tx
             );
 
             return report;
           });
 
-          const populated = await reportRepository.findById(created._id.toString());
+          const populated = await reportRepository.findSerializedById(created.id);
           results.push({
             localId: item.localId,
             outcome: 'SYNCED',
-            report: (populated ?? created).toJSON(),
+            report: populated as unknown as Record<string, unknown>,
             message: 'Report synchronized to server',
           });
           continue;
         }
 
-        // Existing report found by localId -> verify ownership
-        if (getOwnerId(existing.createdBy) !== actor.id) {
+        if (existing.createdById !== actor.id) {
           await syncLogRepository.create({
             reportLocalId: item.localId,
-            reportId: existing._id,
+            reportId: existing.id,
             userId: actor.id,
             operation: item.operation,
             result: 'FAILED',
@@ -178,7 +165,8 @@ export const syncService = {
           continue;
         }
 
-        // Idempotent retry of a CREATE/SUBMIT that already succeeded earlier (e.g. interrupted sync)
+        const existingSerialized = await reportRepository.findSerializedById(existing.id);
+
         if (
           item.operation === 'CREATE' ||
           (item.operation === 'SUBMIT' &&
@@ -188,7 +176,7 @@ export const syncService = {
         ) {
           await syncLogRepository.create({
             reportLocalId: item.localId,
-            reportId: existing._id,
+            reportId: existing.id,
             userId: actor.id,
             operation: item.operation,
             result: 'DUPLICATE_IDEMPOTENT',
@@ -197,13 +185,12 @@ export const syncService = {
           results.push({
             localId: item.localId,
             outcome: 'DUPLICATE_IDEMPOTENT',
-            report: existing.toJSON(),
+            report: existingSerialized as unknown as Record<string, unknown>,
             message: 'Report was already synchronized; returned authoritative server record',
           });
           continue;
         }
 
-        // Conflict checks: server is authoritative for coordinator-controlled statuses & versions
         const coordinatorControlled = ['Assigned', 'In Progress', 'Resolved', 'Reopened'].includes(
           existing.status
         );
@@ -215,41 +202,60 @@ export const syncService = {
             ? `Server report is already "${existing.status}" (coordinator-controlled). Server state preserved.`
             : `Version conflict: client baseVersion ${item.baseVersion} is behind server version ${existing.version}.`;
 
-          await syncLogRepository.create({
-            reportLocalId: item.localId,
-            reportId: existing._id,
-            userId: actor.id,
-            operation: 'CONFLICT_CHECK',
-            result: 'CONFLICT',
-            errorMessage: reason,
-            attemptCount: item.attemptCount,
-          });
+          await withTransaction(async (tx) => {
+            await syncLogRepository.create(
+              {
+                reportLocalId: item.localId,
+                reportId: existing.id,
+                userId: actor.id,
+                operation: 'CONFLICT_CHECK',
+                result: 'CONFLICT',
+                errorMessage: reason,
+                attemptCount: item.attemptCount,
+              },
+              tx
+            );
 
-          await activityService.record({
-            reportId: existing._id,
-            actorId: actor.id,
-            actorRole: actor.role,
-            action: 'SYNC_CONFLICT',
-            description: reason,
-            metadata: {
-              localId: item.localId,
-              serverStatus: existing.status,
-              serverVersion: existing.version,
-              clientBaseVersion: item.baseVersion,
-            },
+            await notificationService.create(
+              {
+                recipientId: actor.id,
+                reportId: existing.id,
+                actorId: actor.id,
+                type: 'SYNC_CONFLICT',
+                title: 'Synchronization Conflict',
+                message: reason,
+              },
+              tx
+            );
+
+            await activityService.record(
+              {
+                reportId: existing.id,
+                actorId: actor.id,
+                actorRole: actor.role,
+                action: 'SYNC_CONFLICT',
+                description: reason,
+                metadata: {
+                  localId: item.localId,
+                  serverStatus: existing.status,
+                  serverVersion: existing.version,
+                  clientBaseVersion: item.baseVersion,
+                },
+              },
+              tx
+            );
           });
 
           results.push({
             localId: item.localId,
             outcome: 'CONFLICT',
-            report: existing.toJSON(),
+            report: existingSerialized as unknown as Record<string, unknown>,
             errorCode: 'SYNC_CONFLICT',
             message: reason,
           });
           continue;
         }
 
-        // Eligible update on Draft, Draft->Submitted, or Rejected->Submitted (RESUBMIT)
         const canUpdateDraft = existing.status === 'Draft';
         const canResubmitRejected =
           existing.status === 'Rejected' && item.operation === 'RESUBMIT';
@@ -257,7 +263,7 @@ export const syncService = {
         if (!canUpdateDraft && !canResubmitRejected) {
           await syncLogRepository.create({
             reportLocalId: item.localId,
-            reportId: existing._id,
+            reportId: existing.id,
             userId: actor.id,
             operation: item.operation,
             result: 'CONFLICT',
@@ -267,78 +273,90 @@ export const syncService = {
           results.push({
             localId: item.localId,
             outcome: 'CONFLICT',
-            report: existing.toJSON(),
+            report: existingSerialized as unknown as Record<string, unknown>,
             errorCode: 'SYNC_CONFLICT',
             message: `Report is currently "${existing.status}" on the server and cannot be overwritten.`,
           });
           continue;
         }
 
-        const updated = await withOptionalTransaction(async (session) => {
+        const nextVersion = existing.version + 1;
+        const transitionToSubmitted =
+          canResubmitRejected || (canUpdateDraft && item.status === 'Submitted');
+        const nextCorrectionNote = canResubmitRejected
+          ? item.correctionNote || 'Resubmitted after offline correction'
+          : existing.correctionNote;
+
+        await withTransaction(async (tx) => {
           const previousStatus = existing.status;
-          if (item.title) existing.title = item.title;
-          existing.category = item.category;
-          existing.description = item.description;
-          existing.location = item.location;
-          existing.priority = item.priority;
-          if (item.photoDataUrl !== undefined) existing.photoDataUrl = item.photoDataUrl;
-          if (item.photoName !== undefined) existing.photoName = item.photoName;
-          existing.reportedAt = item.reportedAt;
-          existing.version += 1;
-          existing.lastSyncedAt = now;
 
-          if (canResubmitRejected || (canUpdateDraft && item.status === 'Submitted')) {
-            existing.status = 'Submitted';
-            if (canResubmitRejected) {
-              existing.correctionNote = item.correctionNote || 'Resubmitted after offline correction';
-            }
-            existing.statusHistory.push({
-              previousStatus,
-              newStatus: 'Submitted',
-              changedBy: new mongoose.Types.ObjectId(actor.id),
-              reason: canResubmitRejected ? existing.correctionNote : undefined,
-              changedAt: now,
-            });
+          await reportRepository.updateById(
+            existing.id,
+            {
+              ...(item.title ? { title: item.title } : {}),
+              category: item.category,
+              description: item.description,
+              location: item.location,
+              priority: item.priority,
+              ...(item.photoDataUrl !== undefined ? { photoDataUrl: item.photoDataUrl } : {}),
+              ...(item.photoName !== undefined ? { photoName: item.photoName } : {}),
+              reportedAt: item.reportedAt,
+              version: nextVersion,
+              lastSyncedAt: now,
+              ...(transitionToSubmitted ? { status: 'Submitted' } : {}),
+              ...(canResubmitRejected ? { correctionNote: nextCorrectionNote } : {}),
+            },
+            tx
+          );
+
+          if (transitionToSubmitted) {
+            await reportRepository.addStatusHistoryEntry(
+              {
+                reportId: existing.id,
+                previousStatus,
+                newStatus: 'Submitted',
+                changedById: actor.id,
+                reason: canResubmitRejected ? nextCorrectionNote ?? undefined : undefined,
+                changedAt: now,
+              },
+              tx
+            );
           }
-
-          await existing.save(session ? { session } : undefined);
 
           await syncLogRepository.create(
             {
               reportLocalId: item.localId,
-              reportId: existing._id,
+              reportId: existing.id,
               userId: actor.id,
               operation: item.operation,
               result: 'SUCCESS',
               attemptCount: item.attemptCount,
             },
-            session
+            tx
           );
 
           await activityService.record(
             {
-              reportId: existing._id,
+              reportId: existing.id,
               actorId: actor.id,
               actorRole: actor.role,
               action: canResubmitRejected
                 ? 'REPORT_RESUBMITTED'
-                : existing.status === 'Submitted' && previousStatus === 'Draft'
+                : transitionToSubmitted && previousStatus === 'Draft'
                   ? 'REPORT_SUBMITTED'
                   : 'REPORT_EDITED',
-              description: `Synchronized update for report (${existing.category})`,
-              metadata: { localId: item.localId, version: existing.version },
+              description: `Synchronized update for report (${item.category})`,
+              metadata: { localId: item.localId, version: nextVersion },
             },
-            session
+            tx
           );
-
-          return existing;
         });
 
-        const refreshed = await reportRepository.findById(updated._id.toString());
+        const refreshed = await reportRepository.findSerializedById(existing.id);
         results.push({
           localId: item.localId,
           outcome: 'SYNCED',
-          report: (refreshed ?? updated).toJSON(),
+          report: refreshed as unknown as Record<string, unknown>,
           message: 'Report update synchronized',
         });
       } catch (err) {
@@ -369,51 +387,25 @@ export const syncService = {
       metadata: { total: results.length, failedCount },
     });
 
-    // Fetch authoritative server state scoped to user role/team
-    let queryFilter: Record<string, unknown> = {};
+    const scopeFilter: ReportFilter = {};
     if (actor.role === 'FIELD_WORKER') {
-      queryFilter = { createdBy: actor.id };
+      scopeFilter.createdBy = actor.id;
     } else if (actor.role === 'COORDINATOR') {
       const teamIds = await userRepository.findTeamWorkerIds(actor.id);
-      queryFilter = {
-        status: { $ne: 'Draft' },
-        $or: [{ createdBy: { $in: teamIds } }, { assignedTo: actor.id }],
-      };
+      scopeFilter.excludeDraft = true;
+      scopeFilter.teamScope = { workerIds: teamIds, coordinatorId: actor.id };
     }
 
-    const serverReports = await Report.find(queryFilter)
-      .populate('createdBy', 'fullName email role')
-      .populate('assignedTo', 'fullName email role')
-      .sort({ updatedAt: -1 })
-      .limit(200)
-      .exec();
+    const serverReports = await reportRepository.list(scopeFilter, 'updatedAt', 'desc', 1, 200);
 
     return {
       results,
-      serverUpdates: serverReports.map((r) => r.toJSON()),
+      serverUpdates: serverReports.items as unknown as Record<string, unknown>[],
     };
   },
 
   async getSyncStatus(actor: { id: string; role: UserRole }) {
-    const userFilter = actor.role === 'ADMIN' ? {} : { userId: actor.id };
-    const [totalSyncs, successCount, duplicateCount, conflictCount, failedCount, latestLog] =
-      await Promise.all([
-        SyncLog.countDocuments(userFilter).exec(),
-        SyncLog.countDocuments({ ...userFilter, result: 'SUCCESS' }).exec(),
-        SyncLog.countDocuments({ ...userFilter, result: 'DUPLICATE_IDEMPOTENT' }).exec(),
-        SyncLog.countDocuments({ ...userFilter, result: 'CONFLICT' }).exec(),
-        SyncLog.countDocuments({ ...userFilter, result: 'FAILED' }).exec(),
-        SyncLog.findOne(userFilter).sort({ timestamp: -1 }).exec(),
-      ]);
-
-    return {
-      totalSyncs,
-      successCount,
-      duplicateCount,
-      conflictCount,
-      failedCount,
-      lastSyncAt: latestLog?.timestamp || null,
-    };
+    return syncLogRepository.getStats(actor.role === 'ADMIN' ? undefined : actor.id);
   },
 
   async getSyncLogs(
@@ -424,22 +416,14 @@ export const syncService = {
   ) {
     if (actor.role === 'COORDINATOR') {
       const teamIds = await userRepository.findTeamWorkerIds(actor.id);
-      const query: Record<string, unknown> = {
-        userId: { $in: [...teamIds, actor.id] },
-      };
-      if (filter.result) query.result = filter.result;
-      const skip = (page - 1) * limit;
-      const [items, total] = await Promise.all([
-        SyncLog.find(query)
-          .populate('userId', 'fullName email role')
-          .populate('reportId', 'localId category status')
-          .sort({ timestamp: -1 })
-          .skip(skip)
-          .limit(limit)
-          .exec(),
-        SyncLog.countDocuments(query).exec(),
-      ]);
-      return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
+      return syncLogRepository.list(
+        {
+          userIds: [...teamIds, actor.id],
+          result: filter.result,
+        },
+        page,
+        limit
+      );
     }
 
     return syncLogRepository.list(

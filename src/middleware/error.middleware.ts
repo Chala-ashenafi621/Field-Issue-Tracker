@@ -1,6 +1,13 @@
 import type { NextFunction, Request, Response } from 'express';
-import mongoose from 'mongoose';
 import { AppError } from '../utils/errors.js';
+
+function extractPgErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const record = err as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof record.code === 'string') return record.code;
+  if (record.cause && typeof record.cause.code === 'string') return record.cause.code;
+  return undefined;
+}
 
 export function notFoundHandler(_req: Request, res: Response): void {
   res.status(404).json({
@@ -30,18 +37,20 @@ export function errorHandler(
     return;
   }
 
-  if (err instanceof mongoose.Error.ValidationError) {
-    res.status(400).json({
+  const pgCode = extractPgErrorCode(err);
+
+  if (pgCode === '23505') {
+    res.status(409).json({
       success: false,
       error: {
-        code: 'MONGOOSE_VALIDATION_ERROR',
-        message: err.message,
+        code: 'DUPLICATE_KEY',
+        message: 'A record with this unique value already exists',
       },
     });
     return;
   }
 
-  if (err instanceof mongoose.Error.CastError) {
+  if (pgCode === '22P02') {
     res.status(400).json({
       success: false,
       error: {
@@ -52,17 +61,23 @@ export function errorHandler(
     return;
   }
 
-  if (
-    err &&
-    typeof err === 'object' &&
-    'code' in err &&
-    (err as { code?: number }).code === 11000
-  ) {
-    res.status(409).json({
+  if (pgCode === '23503') {
+    res.status(400).json({
       success: false,
       error: {
-        code: 'DUPLICATE_KEY',
-        message: 'A record with this unique value already exists',
+        code: 'FOREIGN_KEY_VIOLATION',
+        message: 'Referenced record does not exist or cannot be removed',
+      },
+    });
+    return;
+  }
+
+  if (pgCode === '23514' || pgCode === '23502') {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: 'CONSTRAINT_VIOLATION',
+        message: 'Database constraint check failed',
       },
     });
     return;

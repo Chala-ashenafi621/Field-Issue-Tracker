@@ -26,32 +26,35 @@ The **Offline Field Issue Tracker** is a unified, offline-first full-stack web a
                          | HTTPS / REST JSON + HTTP-only Cookie
                          v
 +-------------------------------------------------------------------+
-|                  Backend API (Node.js + Express + TS)             |
+|         Backend API (Express + TypeScript + Vercel Serverless)    |
 |                                                                   |
 |  [Helmet + CORS + CookieParser + Sanitizer + Zod Validation]      |
 |         |                                                         |
 |  [JWT Auth Middleware] -> [RBAC Middleware (Role Enforcement)]    |
 |         |                                                         |
-|  [Routes -> Controllers -> Services -> Repositories -> Mongoose]  |
+|  [Routes -> Controllers -> Services -> Repositories -> Drizzle]   |
 +------------------------|------------------------------------------+
-                         |
+                         | Pooled Connection (DATABASE_URL)
                          v
 +-------------------------------------------------------------------+
-|                  MongoDB (Local or Atlas)                         |
-|         Collections: Users | Reports | Activities | SyncLogs      |
+|           PostgreSQL (Neon Serverless / Local Postgres)           |
+|   Tables: users | account_status_history | reports |              |
+|   report_status_history | assignments | activities |              |
+|   sync_logs | notifications | password_reset_tokens               |
 +-------------------------------------------------------------------+
 ```
 
 ## 3. Unified Single-Root Organization
 - `public/`: Static PWA assets (`manifest.json`, `service-worker.js`, `icons/`).
+- `api/index.ts` & `vercel.json`: Vercel serverless entrypoint wrapping the Express app with lazy singleton DB initialization + static Vite asset routing.
+- `drizzle/` & `drizzle.config.ts`: Drizzle Kit SQL migrations and schema configuration.
 - `src/components/`, `src/pages/`, `src/layouts/`, `src/hooks/`, `src/context/`, `src/database/`, `src/sync/`, `src/validation/`: React 18 + TypeScript + Vite + Tailwind CSS + Dexie.js offline client.
-- `src/config/`, `src/constants/`, `src/models/`, `src/repositories/`, `src/services/`, `src/controllers/`, `src/routes/`, `src/middleware/`, `src/validators/`, `src/seeders/`, `src/app.ts`, `src/server.ts`: Node.js + Express 5 + Mongoose 8 + JWT REST API (which also serves the Vite production bundle from `dist/public/`).
+- `src/config/`, `src/constants/`, `src/db/`, `src/repositories/`, `src/services/`, `src/controllers/`, `src/routes/`, `src/middleware/`, `src/validators/`, `src/seeders/`, `src/app.ts`, `src/server.ts`: Node.js + Express + Drizzle ORM + JWT REST API (which also serves `dist/public/` in standalone Node mode).
 - `scripts/seed.ts`: Environment-driven development data seeder.
-- `tests/`: Unified Vitest suite covering MongoDB API/security integration tests (`node` environment) and UI/IndexedDB offline sync tests (`jsdom` + `fake-indexeddb`).
-- `docs/`: Architecture, schema, synchronization, API, security, testing, assumptions, and QA documentation.
+- `tests/`: Unified Vitest suite covering PostgreSQL API/security integration tests (`node` environment via `@electric-sql/pglite` or `DATABASE_TEST_URL`) and UI/IndexedDB offline sync tests (`jsdom` + `fake-indexeddb`).
 
 ## 4. Architectural Decisions
-1. **Single-Root Unified Application**: One root `package.json` runs `dev` (`tsx watch` + `vite`), `build` (`tsc -p tsconfig.server.json && vite build`), `start` (Express serving both `/api/*` and `dist/public/`), `test`, and `seed`. In development, Vite proxies `/api` requests to Express on port `5000`.
-2. **Offline-First Write Path**: Field worker report creation and draft editing always write to IndexedDB first with a client-generated UUID (`localId`) and enqueue a sync item. If the backend is reachable, the sync engine immediately uploads the batch; if offline, the report persists safely across page refreshes and browser restarts.
-3. **Layered Backend**: Controllers remain thin HTTP adapters; Services encapsulate workflow rules, idempotency, RBAC checks, and audit logging; Repositories isolate Mongoose queries.
-4. **True Connectivity Detection**: `navigator.onLine` only reflects NIC/OS link state. The app combines `online`/`offline` browser events with active probes to `GET /api/health` to distinguish `Online`, `Offline`, `Connecting`, and `Server unavailable`.
+1. **Single-Root Unified Application**: One root `package.json` runs `dev`, `build` (`tsc -p tsconfig.server.json && vite build`), `start`, `test`, `seed`, and `db:*` Drizzle commands. On Vercel, `dist/public/` is served from the edge CDN while `/api/*` rewrites to `api/index.ts`.
+2. **Offline-First Write Path**: Field worker report creation and draft editing always write to IndexedDB first with a client-generated UUID (`localId`) and enqueue a sync item.
+3. **Layered Backend & Drizzle ORM**: Controllers remain thin HTTP adapters; Services encapsulate workflow rules, idempotency, RBAC checks, notifications, assignments, and ACID transactions; Repositories isolate Drizzle PostgreSQL queries.
+4. **True Connectivity Detection**: Combines browser `online`/`offline` events with `GET /api/health` probes to distinguish `Online`, `Offline`, `Connecting`, and `Server unavailable`.

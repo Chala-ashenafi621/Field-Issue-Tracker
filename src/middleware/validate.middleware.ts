@@ -1,9 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
-import type { ZodTypeAny } from 'zod';
+import { z, type ZodTypeAny } from 'zod';
 import { badRequest } from '../utils/errors.js';
 import { sanitizeObject } from '../utils/sanitize.js';
 
 type Target = 'body' | 'query' | 'params';
+
+const uuidSchema = z.string().uuid();
 
 export function validate(schema: ZodTypeAny, target: Target = 'body') {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -27,11 +29,11 @@ export function validate(schema: ZodTypeAny, target: Target = 'body') {
   };
 }
 
-export function validateObjectIdParam(paramName = 'id') {
+export function validateUuidParam(paramName = 'id') {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const raw = req.params[paramName];
     const val = Array.isArray(raw) ? raw[0] : raw;
-    if (!val || !/^[a-f\d]{24}$/i.test(val)) {
+    if (!val || !uuidSchema.safeParse(val).success) {
       next(badRequest(`Invalid ${paramName} parameter`, undefined, 'INVALID_ID'));
       return;
     }

@@ -63,7 +63,7 @@ export function AdminAnalyticsPage() {
             tone={health?.status === 'ok' ? 'green' : 'orange'}
           />
           <StatCard
-            label="MongoDB Status"
+            label="PostgreSQL Status"
             value={health?.database || 'disconnected'}
             icon={Database}
             tone={health?.database === 'connected' ? 'green' : 'red'}

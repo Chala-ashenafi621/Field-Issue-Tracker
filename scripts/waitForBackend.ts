@@ -135,7 +135,7 @@ export async function waitForBackend(options: WaitForBackendOptions = {}): Promi
   let lastReason = 'No probe attempted';
   let lastProgressLogAt = 0;
 
-  log(`Waiting for backend API & MongoDB health at ${healthUrl} (timeout: ${timeoutMs}ms)...`);
+  log(`Waiting for backend API & PostgreSQL health at ${healthUrl} (timeout: ${timeoutMs}ms)...`);
 
   while (true) {
     if (options.signal?.aborted) {
@@ -154,7 +154,7 @@ export async function waitForBackend(options: WaitForBackendOptions = {}): Promi
 
     if (probe.ready) {
       const elapsed = Date.now() - startedAt;
-      log(`Backend API and MongoDB are ready (${elapsed}ms). Starting Vite dev server...`);
+      log(`Backend API and PostgreSQL are ready (${elapsed}ms). Starting Vite dev server...`);
       return;
     }
 
@@ -175,7 +175,7 @@ export async function waitForBackend(options: WaitForBackendOptions = {}): Promi
   }
 
   throw new Error(
-    `Backend readiness check timed out after ${timeoutMs}ms for ${healthUrl}. Last check failed with: ${lastReason}. Ensure MongoDB is running and check the [api] output above for backend startup errors.`
+    `Backend readiness check timed out after ${timeoutMs}ms for ${healthUrl}. Last check failed with: ${lastReason}. Ensure PostgreSQL is reachable via DATABASE_URL and check the [api] output above for backend startup errors.`
   );
 }
 

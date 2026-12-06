@@ -12,7 +12,7 @@ Field technicians inspecting rural or remote public infrastructure frequently op
 ## 2. Project Objectives
 - Enable uninterrupted field issue reporting both **online and offline** within a single Progressive Web App (PWA).
 - Persist local reports and synchronization queues durably in **IndexedDB (Dexie.js)** across refreshes and restarts.
-- Automatically synchronize queued reports to **MongoDB** when backend connectivity is verified, preventing duplicates via UUID idempotency and protecting coordinator-managed statuses via optimistic concurrency control.
+- Automatically synchronize queued reports to **PostgreSQL** when backend connectivity is verified, preventing duplicates via UUID idempotency and protecting coordinator-managed statuses via optimistic concurrency control.
 - Enforce strict backend **Role-Based Access Control (RBAC)** across three distinct roles: **Field Worker**, **Coordinator**, and **Administrator**.
 
 ## 3. Main Features
@@ -29,8 +29,8 @@ Field technicians inspecting rural or remote public infrastructure frequently op
 
 ## 4. Technology Stack
 - **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, React Router v7, Axios, Lucide React, Dexie.js (IndexedDB), React Hook Form, Zod, Recharts, Service Worker / PWA.
-- **Backend**: Node.js, Express 5, TypeScript, MongoDB, Mongoose 8, JWT (HTTP-only cookies), `bcryptjs`, Zod, Helmet, CORS.
-- **Testing**: Vitest, React Testing Library, Supertest, `fake-indexeddb`, isolated `mongod` test harness.
+- **Backend**: Node.js, Express 4, TypeScript, PostgreSQL (Neon Serverless / `pg`), Drizzle ORM, JWT (HTTP-only cookies), `bcryptjs`, Zod, Helmet, CORS.
+- **Testing**: Vitest, React Testing Library, Supertest, `fake-indexeddb`, `@electric-sql/pglite` PostgreSQL test harness.
 
 ## 5. System Architecture
 Detailed architecture diagrams and design rationale are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -40,6 +40,8 @@ All frontend and backend modules live together inside one root directory organiz
 
 ```text
 offline-field-issue-tracker/
+├── api/                      # Vercel serverless Express entrypoint (index.ts)
+├── drizzle/                  # Drizzle Kit SQL migrations
 ├── public/                   # manifest.json, service-worker.js, icons/
 ├── src/
 │   ├── components/           # React UI components (common, dashboard, layout, reports, synchronization, ui)
@@ -50,11 +52,11 @@ offline-field-issue-tracker/
 │   ├── database/             # Dexie IndexedDB schema & offline reportStore
 │   ├── sync/                 # Connectivity probe & automatic syncEngine
 │   ├── validation/           # Client Zod form schemas
-│   ├── config/               # Environment & MongoDB connection + transaction helper
+│   ├── config/               # Environment & pooled PostgreSQL connection + transaction helper
 │   ├── constants/            # Shared roles, categories, priorities, workflow transitions
-│   ├── models/               # Mongoose models (User, Report, Activity, SyncLog)
-│   ├── repositories/         # MongoDB data access layer
-│   ├── services/             # Application services (api.ts + auth/user/report/sync/activity/dashboard)
+│   ├── db/                   # Drizzle PostgreSQL schema & DTO serializers
+│   ├── repositories/         # PostgreSQL data access layer
+│   ├── services/             # Application services (api.ts + auth/user/report/sync/activity/notification/dashboard)
 │   ├── controllers/          # Express API controllers
 │   ├── routes/               # Express API routes + ProtectedRoute.tsx
 │   ├── middleware/           # JWT auth, RBAC, Zod validation, centralized error handler
@@ -67,8 +69,10 @@ offline-field-issue-tracker/
 │   ├── App.tsx               # React router & providers
 │   └── main.tsx              # React entrypoint & Service Worker registration
 ├── tests/                    # Unified Vitest suite (API, security, UI, IndexedDB sync)
-├── scripts/                  # seed.ts entrypoint
+├── scripts/                  # seed.ts & waitForBackend.ts
 ├── docs/                     # Technical documentation
+├── drizzle.config.ts
+├── vercel.json
 ├── index.html
 ├── package.json              # Single root package.json
 ├── tsconfig.json
@@ -81,7 +85,7 @@ offline-field-issue-tracker/
 ```
 
 ## 7. Database Design
-MongoDB collections (`Users`, `Reports`, `Activities`, `SyncLogs`) and Dexie IndexedDB tables (`reports`, `syncQueue`, `activities`, `cachedUsers`, `syncMetadata`) are documented in [docs/DATABASE-DESIGN.md](docs/DATABASE-DESIGN.md).
+PostgreSQL tables (`users`, `account_status_history`, `reports`, `report_status_history`, `assignments`, `activities`, `sync_logs`, `notifications`, `password_reset_tokens`) and Dexie IndexedDB tables (`reports`, `syncQueue`, `activities`, `cachedUsers`, `syncMetadata`) are documented in [docs/DATABASE-DESIGN.md](docs/DATABASE-DESIGN.md).
 
 ## 8. User Roles & Permissions
 | Capability | Field Worker | Coordinator | Administrator |
@@ -99,7 +103,7 @@ MongoDB collections (`Users`, `Reports`, `Activities`, `SyncLogs`) and Dexie Ind
 
 ### Prerequisites
 - Node.js >= 18 and npm >= 9
-- Local MongoDB (`mongod` v6/v7/v8) or a MongoDB Atlas connection string
+- A PostgreSQL database (managed **Neon PostgreSQL** or local PostgreSQL v15+)
 
 ### Installation
 ```bash
@@ -109,14 +113,19 @@ npm install
 cp .env.example .env
 ```
 
-### MongoDB Configuration
-Update `.env` with your MongoDB URI:
-- Local MongoDB: `MONGODB_URI=mongodb://127.0.0.1:27017/offline_field_issue_tracker`
-- MongoDB Atlas: `MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/offline_field_issue_tracker?retryWrites=true&w=majority`
+### PostgreSQL & Drizzle Migrations
+Update `.env` with your PostgreSQL connection string:
+- Neon PostgreSQL: `DATABASE_URL=postgresql://<user>:<password>@<endpoint>-pooler.<region>.aws.neon.tech/<db>?sslmode=require`
+- Local PostgreSQL: `DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/offline_field_issue_tracker`
+
+Apply the Drizzle schema migrations:
+```bash
+npm run db:migrate
+```
 
 ### Environment Variables
 See [.env.example](.env.example) for all variables:
-- **Core & Database**: `PORT`, `APP_BASE_URL`, `MONGODB_URI`, `CORS_ORIGIN`
+- **Core & Database**: `PORT`, `APP_BASE_URL`, `DATABASE_URL`, `DATABASE_TEST_URL`, `CORS_ORIGIN`
 - **Security**: `JWT_SECRET`, `JWT_EXPIRES_IN`, `COOKIE_NAME`, `COOKIE_SECURE`, `OFFLINE_SESSION_TTL_HOURS`, `RESET_TOKEN_TTL_MINUTES`
 - **Initial Administrator Bootstrap**: `ADMIN_EMAIL`, `ADMIN_INITIAL_PASSWORD`, `ADMIN_NAME` (e.g. `admin@example.com` in docs; hashed with bcrypt on first startup, and required to change password after first login)
 - **Email Provider (Forgot/Reset Password)**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`
@@ -155,7 +164,7 @@ See [docs/TESTING.md](docs/TESTING.md) for full test coverage details.
 - See [docs/SYNC-STRATEGY.md](docs/SYNC-STRATEGY.md) and [docs/API.md](docs/API.md).
 
 ## 14. Security Approach
-HTTP-only JWT cookies, `bcryptjs` password hashing, backend RBAC middleware, NoSQL operator sanitization, Zod schema validation, last-active-admin safeguards, and bounded offline session caching are detailed in [docs/SECURITY.md](docs/SECURITY.md).
+HTTP-only JWT cookies, `bcryptjs` password hashing, backend RBAC middleware, parameterized Drizzle SQL queries, input sanitization, Zod schema validation, last-active-admin safeguards, and bounded offline session caching are detailed in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## 15. Assumptions, Design Decisions & Known Limitations
 - Full list of architectural assumptions: [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md).
@@ -177,4 +186,4 @@ Designed, implemented, tested, and documented iteratively across 8 structured en
 - Background Sync API (`SyncManager`) integration for browsers supporting background service-worker wakeups.
 
 ## 19. AI and Development-Tool Disclosure
-AI-assisted software engineering tools were used during architecture planning, boilerplate scaffolding, TypeScript code generation, test authoring, and technical documentation review. All architecture, security controls, database models, synchronization rules, and test suites were verified by executing live builds, MongoDB-backed API tests, and frontend/IndexedDB tests.
+AI-assisted software engineering tools were used during architecture planning, boilerplate scaffolding, TypeScript code generation, test authoring, and technical documentation review. All architecture, security controls, database models, synchronization rules, and test suites were verified by executing live builds, PostgreSQL-backed API tests, and frontend/IndexedDB tests.

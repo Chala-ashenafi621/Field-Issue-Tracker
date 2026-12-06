@@ -3,8 +3,9 @@ import crypto from 'crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { Activity } from '../src/models/Activity.js';
-import { User } from '../src/models/User.js';
+import { getDb } from '../src/config/db.js';
+import { activities } from '../src/db/schema.js';
+import { userRepository } from '../src/repositories/user.repository.js';
 import { clearTestDb, startTestDb, stopTestDb } from './helpers/testDb.js';
 
 const app = createApp();
@@ -24,38 +25,36 @@ describe('Security, Ownership, User Management & Edge-Case Workflows', () => {
 
   async function seedUsers() {
     const hash = await bcrypt.hash('StrongPass1!', 10);
-    const admin = await User.create({
+    const admin = await userRepository.create({
       fullName: 'Admin User',
       email: 'admin@test.org',
       passwordHash: hash,
       role: 'ADMIN',
       accountStatus: 'APPROVED',
     });
-    const coord = await User.create({
+    const coord = await userRepository.create({
       fullName: 'Coord User',
       email: 'coord@test.org',
       passwordHash: hash,
       role: 'COORDINATOR',
       accountStatus: 'APPROVED',
     });
-    const [workerA, workerB] = await User.create([
-      {
-        fullName: 'Worker A',
-        email: 'workera@test.org',
-        passwordHash: hash,
-        role: 'FIELD_WORKER',
-        accountStatus: 'APPROVED',
-        assignedCoordinator: coord._id,
-      },
-      {
-        fullName: 'Worker B',
-        email: 'workerb@test.org',
-        passwordHash: hash,
-        role: 'FIELD_WORKER',
-        accountStatus: 'APPROVED',
-        assignedCoordinator: coord._id,
-      },
-    ]);
+    const workerA = await userRepository.create({
+      fullName: 'Worker A',
+      email: 'workera@test.org',
+      passwordHash: hash,
+      role: 'FIELD_WORKER',
+      accountStatus: 'APPROVED',
+      assignedCoordinatorId: coord.id,
+    });
+    const workerB = await userRepository.create({
+      fullName: 'Worker B',
+      email: 'workerb@test.org',
+      passwordHash: hash,
+      role: 'FIELD_WORKER',
+      accountStatus: 'APPROVED',
+      assignedCoordinatorId: coord.id,
+    });
     return { admin, coord, workerA, workerB };
   }
 
@@ -86,14 +85,20 @@ describe('Security, Ownership, User Management & Edge-Case Workflows', () => {
     const reportId = draftRes.body.data._id;
 
     await agentB.get(`/api/reports/${reportId}`).expect(403);
-    await agentB.put(`/api/reports/${reportId}`).send({ description: 'Hijacked description' }).expect(403);
+    await agentB
+      .put(`/api/reports/${reportId}`)
+      .send({ description: 'Hijacked description' })
+      .expect(403);
     await agentB.delete(`/api/reports/${reportId}`).expect(403);
 
     await agentCoord.get(`/api/reports/${reportId}`).expect(403);
     await agentCoord.get('/api/reports?status=Draft').expect(403);
 
     await agentA.patch(`/api/reports/${reportId}/status`).send({ status: 'Submitted' }).expect(200);
-    await agentA.put(`/api/reports/${reportId}`).send({ description: 'Silent edit attempt' }).expect(400);
+    await agentA
+      .put(`/api/reports/${reportId}`)
+      .send({ description: 'Silent edit attempt' })
+      .expect(400);
     await agentA.delete(`/api/reports/${reportId}`).expect(400);
   });
 
@@ -133,7 +138,7 @@ describe('Security, Ownership, User Management & Edge-Case Workflows', () => {
 
     await agentCoord
       .patch(`/api/reports/${reportId}/status`)
-      .send({ status: 'Assigned', assignedTo: coord._id.toString() })
+      .send({ status: 'Assigned', assignedTo: coord.id })
       .expect(200);
     await agentCoord
       .patch(`/api/reports/${reportId}/status`)
@@ -167,7 +172,7 @@ describe('Security, Ownership, User Management & Edge-Case Workflows', () => {
     await workerAgent.get('/api/auth/me').expect(200);
 
     await adminAgent
-      .patch(`/api/users/${workerA._id}/status`)
+      .patch(`/api/users/${workerA.id}/status`)
       .send({ accountStatus: 'SUSPENDED', reason: 'Policy violation review' })
       .expect(200);
 
@@ -202,7 +207,8 @@ describe('Security, Ownership, User Management & Edge-Case Workflows', () => {
     expect(created.body.data.passwordHash).toBeUndefined();
     expect(created.body.data.role).toBe('COORDINATOR');
 
-    const logs = await Activity.find().lean();
+    const db = getDb();
+    const logs = await db.select().from(activities);
     expect(logs.length).toBeGreaterThan(0);
     const serialized = JSON.stringify(logs);
     expect(serialized).not.toContain('passwordHash');

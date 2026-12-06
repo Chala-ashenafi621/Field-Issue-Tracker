@@ -20,7 +20,7 @@ describe('Backend Startup Readiness & Health Probe', () => {
     );
   });
 
-  it('returns HTTP 503 with degraded status on GET /api/health when MongoDB is not connected', async () => {
+  it('returns HTTP 503 with degraded status on GET /api/health when PostgreSQL is not connected', async () => {
     vi.spyOn(dbModule, 'getDatabaseStatus').mockReturnValue('disconnected');
     const app = createApp();
 

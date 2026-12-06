@@ -1,10 +1,13 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { PasswordResetToken } from '../src/models/PasswordResetToken.js';
-import { User } from '../src/models/User.js';
+import { getDb } from '../src/config/db.js';
+import { assignments, passwordResetTokens } from '../src/db/schema.js';
+import { passwordResetTokenRepository } from '../src/repositories/passwordResetToken.repository.js';
+import { userRepository } from '../src/repositories/user.repository.js';
 import { setMailSenderForTesting, type MailPayload } from '../src/services/email.service.js';
 import { clearTestDb, startTestDb, stopTestDb } from './helpers/testDb.js';
 
@@ -27,7 +30,7 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
 
   async function createAdmin(mustChangePassword = false) {
     const hash = await bcrypt.hash('AdminPass1!', 10);
-    return User.create({
+    return userRepository.create({
       fullName: 'Chief Admin',
       email: 'chief.admin@test.org',
       passwordHash: hash,
@@ -47,7 +50,6 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
     await createAdmin();
     const { agent: adminAgent } = await loginAs('chief.admin@test.org', 'AdminPass1!');
 
-    // 1. Coordinator A & B register -> remain PENDING_APPROVAL and cannot log in
     const coordAReg = await request(app)
       .post('/api/auth/register')
       .send({
@@ -69,14 +71,12 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
       })
       .expect(201);
 
-    // 2. Unapproved Coordinator cannot log in
     const pendingCoordLogin = await request(app)
       .post('/api/auth/login')
       .send({ email: 'coord.a@test.org', password: 'CoordPass1!' });
     expect(pendingCoordLogin.status).toBe(403);
     expect(pendingCoordLogin.body.error.code).toBe('ACCOUNT_PENDING_APPROVAL');
 
-    // Field Worker cannot register under an UNAPPROVED Coordinator
     const badWorkerReg = await request(app).post('/api/auth/register').send({
       fullName: 'Early Worker',
       email: 'early.worker@test.org',
@@ -86,7 +86,6 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
     });
     expect(badWorkerReg.status).toBe(400);
 
-    // 3. Administrator approves both Coordinators
     await adminAgent
       .patch(`/api/users/${coordAReg.body.data.user._id}/status`)
       .send({ accountStatus: 'APPROVED' })
@@ -96,7 +95,6 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
       .send({ accountStatus: 'APPROVED' })
       .expect(200);
 
-    // 4. Coordinator A & B can now log in
     const { agent: coordAAgent, res: coordALogin } = await loginAs(
       'coord.a@test.org',
       'CoordPass1!'
@@ -106,11 +104,9 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
 
     const { agent: coordBAgent } = await loginAs('coord.b@test.org', 'CoordPass1!');
 
-    // Public approved coordinators endpoint lists both
     const publicCoords = await request(app).get('/api/auth/coordinators').expect(200);
     expect(publicCoords.body.data).toHaveLength(2);
 
-    // 5. Worker A registers under Coordinator A -> PENDING_APPROVAL
     const workerAReg = await request(app)
       .post('/api/auth/register')
       .send({
@@ -123,31 +119,26 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
       .expect(201);
     expect(workerAReg.body.data.user.accountStatus).toBe('PENDING_APPROVAL');
 
-    // Cannot log in before approval
     const pendingWorkerLogin = await request(app)
       .post('/api/auth/login')
       .send({ email: 'worker.a@test.org', password: 'WorkerPass1!' });
     expect(pendingWorkerLogin.status).toBe(403);
 
-    // 8a. Coordinator B CANNOT approve Worker A (belongs to Coordinator A)
     await coordBAgent
       .patch(`/api/users/${workerAReg.body.data.user._id}/status`)
       .send({ accountStatus: 'APPROVED' })
       .expect(403);
 
-    // Coordinator A CANNOT approve/modify Coordinator B
     await coordAAgent
       .patch(`/api/users/${coordBReg.body.data.user._id}/status`)
       .send({ accountStatus: 'SUSPENDED', reason: 'Unauthorized attempt' })
       .expect(403);
 
-    // 6. Assigned Coordinator A approves Worker A
     await coordAAgent
       .patch(`/api/users/${workerAReg.body.data.user._id}/status`)
       .send({ accountStatus: 'APPROVED' })
       .expect(200);
 
-    // 7. Worker A can now log in and submit reports
     const { agent: workerAAgent, res: workerALogin } = await loginAs(
       'worker.a@test.org',
       'WorkerPass1!'
@@ -165,19 +156,29 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
       })
       .expect(201);
 
-    // 8b. Coordinator B CANNOT access Worker A's report; Coordinator A CAN
     await coordBAgent.get(`/api/reports/${createdReport.body.data._id}`).expect(403);
     await coordAAgent.get(`/api/reports/${createdReport.body.data._id}`).expect(200);
 
-    // 9. Administrator can transfer Worker A to Coordinator B
     await adminAgent
       .patch(`/api/users/${workerAReg.body.data.user._id}/coordinator`)
       .send({ coordinatorId: coordBReg.body.data.user._id, reason: 'District rebalancing' })
       .expect(200);
 
-    // Now Coordinator B sees Worker A in their team and can access the report
+    const db = getDb();
+    const workerAssignments = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.workerId, workerAReg.body.data.user._id));
+    expect(workerAssignments).toHaveLength(2);
+    expect(workerAssignments.filter((a) => a.isActive)).toHaveLength(1);
+    expect(workerAssignments.find((a) => a.isActive)?.assigneeId).toBe(
+      coordBReg.body.data.user._id
+    );
+
     const coordBTeam = await coordBAgent.get('/api/users').expect(200);
-    expect(coordBTeam.body.data.some((u: { _id: string }) => u._id === workerAReg.body.data.user._id)).toBe(true);
+    expect(
+      coordBTeam.body.data.some((u: { _id: string }) => u._id === workerAReg.body.data.user._id)
+    ).toBe(true);
     await coordBAgent.get(`/api/reports/${createdReport.body.data._id}`).expect(200);
   });
 
@@ -189,19 +190,15 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
     );
     expect(adminLogin.body.data.user.mustChangePassword).toBe(true);
 
-    // Operational routes blocked until initial password changed
     await adminAgent.get('/api/users').expect(403);
 
-    // Change initial password
     await adminAgent
       .post('/api/auth/change-password')
       .send({ currentPassword: 'AdminPass1!', newPassword: 'UpdatedAdminPass2!' })
       .expect(200);
 
-    // Operational routes now unlocked
     await adminAgent.get('/api/users').expect(200);
 
-    // Register a Coordinator and reject with reason
     const coordReg = await request(app)
       .post('/api/auth/register')
       .send({
@@ -232,27 +229,23 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
     const { agent: activeAgent } = await loginAs('chief.admin@test.org', 'AdminPass1!');
     await activeAgent.get('/api/auth/me').expect(200);
 
-    // Without SMTP configured, backend truthfully returns 503 instead of pretending email was sent
     const unconfigured = await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: admin.email });
     expect(unconfigured.status).toBe(503);
     expect(unconfigured.body.error.code).toBe('EMAIL_NOT_CONFIGURED');
 
-    // Configure test mail sender
     const sentMails: MailPayload[] = [];
     setMailSenderForTesting(async (payload) => {
       sentMails.push(payload);
     });
 
-    // Request for unknown email still returns generic 200 without leaking existence
     const unknownReq = await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: 'nobody@test.org' })
       .expect(200);
     expect(sentMails).toHaveLength(0);
 
-    // Request for real user sends reset link and stores SHA-256 hash only
     const realReq = await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: admin.email })
@@ -264,34 +257,35 @@ describe('Approval Hierarchy, Team Isolation & Password Recovery', () => {
     expect(match).not.toBeNull();
     const rawToken = match![1];
 
-    const tokenDoc = await PasswordResetToken.findOne({ userId: admin._id }).exec();
+    const db = getDb();
+    const tokenRows = await db
+      .select()
+      .from(passwordResetTokens)
+      .where(eq(passwordResetTokens.userId, admin.id))
+      .limit(1);
+    const tokenDoc = tokenRows[0] ?? null;
     expect(tokenDoc).not.toBeNull();
     expect(tokenDoc!.tokenHash).not.toBe(rawToken);
     expect(tokenDoc!.tokenHash).toBe(crypto.createHash('sha256').update(rawToken).digest('hex'));
 
-    // Reset password succeeds
     await request(app)
       .post('/api/auth/reset-password')
       .send({ token: rawToken, password: 'BrandNewPass9!' })
       .expect(200);
 
-    // Previously active session cookie is invalidated
     await activeAgent.get('/api/auth/me').expect(401);
 
-    // Reusing the same reset token fails
     await request(app)
       .post('/api/auth/reset-password')
       .send({ token: rawToken, password: 'AnotherPass9!' })
       .expect(400);
 
-    // New password works for login
     const { res: newLogin } = await loginAs(admin.email, 'BrandNewPass9!');
     expect(newLogin.status).toBe(200);
 
-    // Expired token is rejected
     const expiredRaw = crypto.randomBytes(32).toString('hex');
-    await PasswordResetToken.create({
-      userId: admin._id,
+    await passwordResetTokenRepository.create({
+      userId: admin.id,
       tokenHash: crypto.createHash('sha256').update(expiredRaw).digest('hex'),
       expiresAt: new Date(Date.now() - 60_000),
     });

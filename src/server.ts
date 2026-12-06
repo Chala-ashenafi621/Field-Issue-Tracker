@@ -41,9 +41,9 @@ process.on('SIGTERM', () => {
 
 async function startServer(): Promise<void> {
   try {
-    console.log('Connecting to MongoDB...');
+    console.log('Connecting to PostgreSQL...');
     await connectDatabase();
-    console.log('Connected to MongoDB');
+    console.log('Connected to PostgreSQL');
 
     await bootstrapInitialAdmin();
 
@@ -67,7 +67,7 @@ async function startServer(): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(
-      `Backend startup failed on port ${env.port} (MongoDB or HTTP server initialization error): ${message}`
+      `Backend startup failed on port ${env.port} (PostgreSQL or HTTP server initialization error): ${message}`
     );
     await disconnectDatabase().catch(() => undefined);
     process.exit(1);

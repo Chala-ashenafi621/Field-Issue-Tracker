@@ -1,86 +1,57 @@
-import { spawn, type ChildProcess } from 'child_process';
-import fs from 'fs';
-import net from 'net';
-import os from 'os';
+import { PGlite } from '@electric-sql/pglite';
+import { sql } from 'drizzle-orm';
+import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
+import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
+import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
 import path from 'path';
-import mongoose from 'mongoose';
+import { fileURLToPath } from 'url';
+import {
+  clearTestDatabase,
+  connectDatabase,
+  disconnectDatabase,
+  getDb,
+  setTestDatabase,
+  type AppDatabase,
+} from '../../src/config/db.js';
+import * as schema from '../../src/db/schema.js';
 
-let mongodProc: ChildProcess | null = null;
-let tempDir: string | null = null;
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(__dirname, '../../drizzle');
 
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        server.close();
-        reject(new Error('Could not allocate free port'));
-        return;
-      }
-      const { port } = addr;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-}
-
-function waitForPort(port: number, timeoutMs = 15000): Promise<void> {
-  const start = Date.now();
-  return new Promise((resolve, reject) => {
-    const attempt = () => {
-      const socket = net.connect(port, '127.0.0.1', () => {
-        socket.end();
-        resolve();
-      });
-      socket.on('error', () => {
-        if (Date.now() - start > timeoutMs) {
-          reject(new Error(`Timed out waiting for mongod on port ${port}`));
-          return;
-        }
-        setTimeout(attempt, 100);
-      });
-    };
-    attempt();
-  });
-}
+let pgliteClient: PGlite | null = null;
 
 export async function startTestDb(): Promise<string> {
-  const port = await getFreePort();
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ofit-mongo-test-'));
+  const externalTestUrl = process.env.DATABASE_TEST_URL?.trim();
+  if (externalTestUrl) {
+    const db = await connectDatabase(externalTestUrl);
+    await migratePg(db as never, { migrationsFolder });
+    return externalTestUrl;
+  }
 
-  mongodProc = spawn(
-    'mongod',
-    ['--dbpath', tempDir, '--port', String(port), '--bind_ip', '127.0.0.1', '--quiet'],
-    { stdio: 'ignore' }
-  );
-
-  await waitForPort(port);
-  const uri = `mongodb://127.0.0.1:${port}/ofit_test`;
-  mongoose.set('strictQuery', true);
-  await mongoose.connect(uri);
-  return uri;
+  pgliteClient = new PGlite();
+  const pgliteDb = drizzlePglite(pgliteClient, { schema });
+  await migratePglite(pgliteDb, { migrationsFolder });
+  setTestDatabase(pgliteDb as unknown as AppDatabase, async () => {
+    if (pgliteClient) {
+      await pgliteClient.close();
+      pgliteClient = null;
+    }
+  });
+  return 'pglite://memory';
 }
 
 export async function clearTestDb(): Promise<void> {
-  const collections = mongoose.connection.collections;
-  await Promise.all(Object.values(collections).map((c) => c.deleteMany({})));
+  const db = getDb();
+  await db.execute(
+    sql`TRUNCATE TABLE notifications, activities, sync_logs, assignments, password_reset_tokens, report_status_history, reports, account_status_history, users RESTART IDENTITY CASCADE`
+  );
 }
 
 export async function stopTestDb(): Promise<void> {
-  if (mongoose.connection.readyState !== 0) {
-    await mongoose.disconnect();
-  }
-  if (mongodProc) {
-    mongodProc.kill('SIGTERM');
-    await new Promise<void>((resolve) => {
-      mongodProc!.once('exit', () => resolve());
-      setTimeout(resolve, 2000);
-    });
-    mongodProc = null;
-  }
-  if (tempDir && fs.existsSync(tempDir)) {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    tempDir = null;
+  await disconnectDatabase();
+  clearTestDatabase();
+  if (pgliteClient) {
+    await pgliteClient.close();
+    pgliteClient = null;
   }
 }

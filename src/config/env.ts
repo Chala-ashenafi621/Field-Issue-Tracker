@@ -24,13 +24,13 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction,
   isTest: process.env.NODE_ENV === 'test',
+  isVercel: process.env.VERCEL === '1',
   port: Number(process.env.PORT) || 5000,
-  appBaseUrl: process.env.APP_BASE_URL || 'http://localhost:5173',
-  mongodbUri:
-    process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/offline_field_issue_tracker',
-  mongodbTestUri:
-    process.env.MONGODB_TEST_URI ||
-    'mongodb://127.0.0.1:27017/offline_field_issue_tracker_test',
+  appBaseUrl:
+    process.env.APP_BASE_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:5173'),
+  databaseUrl: process.env.DATABASE_URL || '',
+  databaseTestUrl: process.env.DATABASE_TEST_URL || '',
   jwtSecret: requireSecret('JWT_SECRET', 'dev-only-jwt-secret-change-before-production-32ch'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   cookieName: process.env.COOKIE_NAME || 'ofit_token',

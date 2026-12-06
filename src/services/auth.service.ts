@@ -1,14 +1,15 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
+import { withTransaction } from '../config/db.js';
 import { env } from '../config/env.js';
-import { withOptionalTransaction } from '../config/db.js';
 import type { UserRole } from '../constants/domain.js';
-import { PasswordResetToken } from '../models/PasswordResetToken.js';
+import { assignmentRepository } from '../repositories/assignment.repository.js';
+import { passwordResetTokenRepository } from '../repositories/passwordResetToken.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
+import { AppError, badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
 import { activityService } from './activity.service.js';
 import { emailService } from './email.service.js';
-import { AppError, badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
 
 export interface AuthTokenPayload {
   sub: string;
@@ -49,7 +50,6 @@ export const authService = {
       throw conflict('An account with this email already exists', undefined, 'EMAIL_EXISTS');
     }
 
-    // Never allow public Administrator registration
     if ((input.role as string) === 'ADMIN') {
       throw forbidden('Public administrator registration is not permitted');
     }
@@ -73,14 +73,14 @@ export const authService = {
           'INVALID_COORDINATOR'
         );
       }
-      coordinatorId = coordinator._id.toString();
+      coordinatorId = coordinator.id;
       coordinatorName = coordinator.fullName;
     }
 
     const passwordHash = await bcrypt.hash(input.password, 12);
     const now = new Date();
 
-    const user = await withOptionalTransaction(async (session) => {
+    const createdUser = await withTransaction(async (tx) => {
       const created = await userRepository.create(
         {
           fullName: input.fullName,
@@ -88,26 +88,36 @@ export const authService = {
           passwordHash,
           role: input.role,
           accountStatus: 'PENDING_APPROVAL',
-          assignedCoordinator: coordinatorId,
-          accountStatusHistory: [
-            {
-              previousStatus: null,
-              newStatus: 'PENDING_APPROVAL',
-              reason:
-                input.role === 'COORDINATOR'
-                  ? 'Coordinator registration submitted for Administrator review'
-                  : `Field Worker registration submitted for review (${coordinatorName || 'Coordinator'})`,
-              assignedCoordinator: coordinatorId ? createdObjectId(coordinatorId) : null,
-              changedAt: now,
-            },
-          ],
+          assignedCoordinatorId: coordinatorId,
+          statusHistoryEntry: {
+            previousStatus: null,
+            newStatus: 'PENDING_APPROVAL',
+            reason:
+              input.role === 'COORDINATOR'
+                ? 'Coordinator registration submitted for Administrator review'
+                : `Field Worker registration submitted for review (${coordinatorName || 'Coordinator'})`,
+            assignedCoordinatorId: coordinatorId,
+            changedAt: now,
+          },
         },
-        session
+        tx
       );
+
+      if (input.role === 'FIELD_WORKER' && coordinatorId) {
+        await assignmentRepository.recordWorkerCoordinatorAssignment(
+          {
+            workerId: created.id,
+            coordinatorId,
+            assignedById: created.id,
+            reason: 'Initial coordinator selection during registration',
+          },
+          tx
+        );
+      }
 
       await activityService.record(
         {
-          actorId: created._id,
+          actorId: created.id,
           actorRole: created.role,
           action: 'USER_REGISTERED',
           description:
@@ -121,22 +131,22 @@ export const authService = {
             assignedCoordinatorId: coordinatorId,
           },
         },
-        session
+        tx
       );
 
       return created;
     });
 
-    const populated = await userRepository.findById(user._id.toString());
+    const populated = await userRepository.findSerializedById(createdUser.id);
     return {
-      user: (populated ?? user).toJSON(),
+      user: populated!,
       requiresApproval: true,
     };
   },
 
   async login(input: { email: string; password: string; rememberMe?: boolean }) {
     const normalizedEmail = input.email.toLowerCase().trim();
-    const user = await userRepository.findByEmail(normalizedEmail, true);
+    const user = await userRepository.findByEmail(normalizedEmail);
     if (!user) {
       throw unauthorized('Invalid email or password', 'INVALID_CREDENTIALS');
     }
@@ -190,20 +200,23 @@ export const authService = {
       );
     }
 
-    user.lastLoginAt = new Date();
-    await user.save();
-
-    await activityService.record({
-      actorId: user._id,
-      actorRole: user.role,
-      action: 'USER_LOGGED_IN',
-      description: `${user.fullName} logged in`,
-      metadata: { role: user.role },
+    await withTransaction(async (tx) => {
+      await userRepository.updateById(user.id, { lastLoginAt: new Date() }, tx);
+      await activityService.record(
+        {
+          actorId: user.id,
+          actorRole: user.role,
+          action: 'USER_LOGGED_IN',
+          description: `${user.fullName} logged in`,
+          metadata: { role: user.role },
+        },
+        tx
+      );
     });
 
     const token = signAuthToken(
       {
-        sub: user._id.toString(),
+        sub: user.id,
         role: user.role,
         email: user.email,
         tokenVersion: user.tokenVersion ?? 0,
@@ -211,7 +224,8 @@ export const authService = {
       input.rememberMe === false ? '12h' : env.jwtExpiresIn
     );
 
-    return { user: user.toJSON(), token, rememberMe: input.rememberMe !== false };
+    const serialized = await userRepository.findSerializedById(user.id);
+    return { user: serialized!, token, rememberMe: input.rememberMe !== false };
   },
 
   async logout(user?: { id: string; role: UserRole; fullName: string }) {
@@ -226,14 +240,14 @@ export const authService = {
   },
 
   async getCurrentUser(userId: string) {
-    const user = await userRepository.findById(userId);
+    const user = await userRepository.findSerializedById(userId);
     if (!user) {
       throw unauthorized('User account no longer exists');
     }
     if (user.accountStatus !== 'APPROVED') {
       throw forbidden(`Account is ${user.accountStatus}`);
     }
-    return user.toJSON();
+    return user;
   },
 
   async forgotPassword(email: string) {
@@ -249,20 +263,29 @@ export const authService = {
     const user = await userRepository.findByEmail(normalizedEmail);
 
     if (user && user.accountStatus !== 'REJECTED') {
-      // Invalidate any prior unused reset tokens for this user
-      await PasswordResetToken.updateMany(
-        { userId: user._id, usedAt: null },
-        { $set: { usedAt: new Date() } }
-      ).exec();
-
       const rawToken = crypto.randomBytes(32).toString('hex');
       const tokenHash = hashResetToken(rawToken);
       const expiresAt = new Date(Date.now() + env.resetTokenTtlMinutes * 60 * 1000);
 
-      await PasswordResetToken.create({
-        userId: user._id,
-        tokenHash,
-        expiresAt,
+      await withTransaction(async (tx) => {
+        await passwordResetTokenRepository.invalidateUnusedForUser(user.id, new Date(), tx);
+        await passwordResetTokenRepository.create(
+          {
+            userId: user.id,
+            tokenHash,
+            expiresAt,
+          },
+          tx
+        );
+        await activityService.record(
+          {
+            actorId: user.id,
+            actorRole: user.role,
+            action: 'PASSWORD_RESET_REQUESTED',
+            description: `Password reset email requested for ${user.fullName}`,
+          },
+          tx
+        );
       });
 
       const resetUrl = `${env.appBaseUrl.replace(/\/$/, '')}/reset-password?token=${rawToken}`;
@@ -273,16 +296,8 @@ export const authService = {
         text: `Hello ${user.fullName},\n\nYou requested a password reset. Open the link below within ${env.resetTokenTtlMinutes} minutes to set a new password:\n\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
         html: `<p>Hello ${user.fullName},</p><p>You requested a password reset for your FieldTracker account. Click the link below within ${env.resetTokenTtlMinutes} minutes:</p><p><a href="${resetUrl}">Reset your password</a></p><p>If you did not request this, you can safely ignore this email.</p>`,
       });
-
-      await activityService.record({
-        actorId: user._id,
-        actorRole: user.role,
-        action: 'PASSWORD_RESET_REQUESTED',
-        description: `Password reset email requested for ${user.fullName}`,
-      });
     }
 
-    // Generic confirmation never reveals whether the email exists
     return {
       message:
         'If an account is registered with that email address, a password reset link has been sent.',
@@ -291,7 +306,7 @@ export const authService = {
 
   async resetPassword(rawToken: string, newPassword: string) {
     const tokenHash = hashResetToken(rawToken);
-    const tokenDoc = await PasswordResetToken.findOne({ tokenHash }).exec();
+    const tokenDoc = await passwordResetTokenRepository.findByTokenHash(tokenHash);
 
     if (!tokenDoc || tokenDoc.usedAt !== null || tokenDoc.expiresAt.getTime() <= Date.now()) {
       throw badRequest(
@@ -301,30 +316,34 @@ export const authService = {
       );
     }
 
-    const user = await userRepository.findById(tokenDoc.userId.toString());
+    const user = await userRepository.findById(tokenDoc.userId);
     if (!user) {
       throw badRequest('Associated user account no longer exists');
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
-    await withOptionalTransaction(async (session) => {
-      user.passwordHash = passwordHash;
-      user.mustChangePassword = false;
-      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
-      await user.save(session ? { session } : undefined);
+    await withTransaction(async (tx) => {
+      await userRepository.updateById(
+        user.id,
+        {
+          passwordHash,
+          mustChangePassword: false,
+          tokenVersion: (user.tokenVersion ?? 0) + 1,
+        },
+        tx
+      );
 
-      tokenDoc.usedAt = new Date();
-      await tokenDoc.save(session ? { session } : undefined);
+      await passwordResetTokenRepository.markUsed(tokenDoc.id, new Date(), tx);
 
       await activityService.record(
         {
-          actorId: user._id,
+          actorId: user.id,
           actorRole: user.role,
           action: 'PASSWORD_RESET_COMPLETED',
           description: `${user.fullName} completed a password reset and existing sessions were invalidated`,
         },
-        session
+        tx
       );
     });
 
@@ -337,12 +356,7 @@ export const authService = {
       throw unauthorized('User account not found');
     }
 
-    const userWithPass = await userRepository.findByEmail(user.email, true);
-    if (!userWithPass) {
-      throw unauthorized('User account not found');
-    }
-
-    const matches = await bcrypt.compare(currentPassword, userWithPass.passwordHash);
+    const matches = await bcrypt.compare(currentPassword, user.passwordHash);
     if (!matches) {
       throw unauthorized('Current password is incorrect', 'INVALID_CREDENTIALS');
     }
@@ -351,34 +365,42 @@ export const authService = {
       throw badRequest('New password must be different from your current password');
     }
 
-    userWithPass.passwordHash = await bcrypt.hash(newPassword, 12);
-    userWithPass.mustChangePassword = false;
-    userWithPass.tokenVersion = (userWithPass.tokenVersion ?? 0) + 1;
-    await userWithPass.save();
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const nextTokenVersion = (user.tokenVersion ?? 0) + 1;
 
-    await activityService.record({
-      actorId: userWithPass._id,
-      actorRole: userWithPass.role,
-      action: 'PASSWORD_CHANGED',
-      description: `${userWithPass.fullName} changed their password`,
+    await withTransaction(async (tx) => {
+      await userRepository.updateById(
+        user.id,
+        {
+          passwordHash,
+          mustChangePassword: false,
+          tokenVersion: nextTokenVersion,
+        },
+        tx
+      );
+
+      await activityService.record(
+        {
+          actorId: user.id,
+          actorRole: user.role,
+          action: 'PASSWORD_CHANGED',
+          description: `${user.fullName} changed their password`,
+        },
+        tx
+      );
     });
 
     const freshToken = signAuthToken({
-      sub: userWithPass._id.toString(),
-      role: userWithPass.role,
-      email: userWithPass.email,
-      tokenVersion: userWithPass.tokenVersion,
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+      tokenVersion: nextTokenVersion,
     });
 
-    const refreshed = await userRepository.findById(userWithPass._id.toString());
+    const refreshed = await userRepository.findSerializedById(user.id);
     return {
-      user: (refreshed ?? userWithPass).toJSON(),
+      user: refreshed!,
       token: freshToken,
     };
   },
 };
-
-import mongoose from 'mongoose';
-function createdObjectId(id: string) {
-  return new mongoose.Types.ObjectId(id);
-}

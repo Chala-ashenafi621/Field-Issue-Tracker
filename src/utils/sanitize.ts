@@ -12,7 +12,7 @@ export function sanitizeObject<T>(input: T): T {
   if (input && typeof input === 'object' && !(input instanceof Date)) {
     const output: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(input as Record<string, unknown>)) {
-      // Strip MongoDB operator injection keys starting with $ or containing .
+      // Strip potentially unsafe operator/path keys starting with $ or containing .
       if (key.startsWith('$') || key.includes('.')) {
         continue;
       }

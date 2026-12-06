@@ -1,10 +1,12 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import { count, eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { Activity } from '../src/models/Activity.js';
-import { User } from '../src/models/User.js';
+import { getDb } from '../src/config/db.js';
+import { activities, assignments, notifications } from '../src/db/schema.js';
+import { userRepository } from '../src/repositories/user.repository.js';
 import { clearTestDb, startTestDb, stopTestDb } from './helpers/testDb.js';
 
 const app = createApp();
@@ -28,13 +30,13 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
     assignedCoordinator?: string
   ) {
     const passwordHash = await bcrypt.hash('TestPass123!', 10);
-    return User.create({
+    return userRepository.create({
       fullName: `${role} User`,
       email,
       passwordHash,
       role,
       accountStatus: 'APPROVED',
-      assignedCoordinator: assignedCoordinator || null,
+      assignedCoordinatorId: assignedCoordinator || null,
     });
   }
 
@@ -69,7 +71,7 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
       email: 'worker@example.com',
       password: 'Password123',
       role: 'FIELD_WORKER',
-      assignedCoordinatorId: coord._id.toString(),
+      assignedCoordinatorId: coord.id,
     });
 
     expect(res.status).toBe(201);
@@ -81,8 +83,7 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
 
   it('rejects invalid credentials and inactive/pending/suspended accounts on login', async () => {
     const user = await createApprovedUser('FIELD_WORKER', 'inactive@example.com');
-    user.accountStatus = 'INACTIVE';
-    await user.save();
+    await userRepository.updateById(user.id, { accountStatus: 'INACTIVE' });
 
     const wrongPass = await request(app)
       .post('/api/auth/login')
@@ -98,11 +99,7 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
   it('enforces RBAC across worker, coordinator, and admin endpoints', async () => {
     const admin = await createApprovedUser('ADMIN', 'admin@example.com');
     const coord = await createApprovedUser('COORDINATOR', 'coord@example.com');
-    const worker = await createApprovedUser(
-      'FIELD_WORKER',
-      'worker@example.com',
-      coord._id.toString()
-    );
+    const worker = await createApprovedUser('FIELD_WORKER', 'worker@example.com', coord.id);
 
     const workerAgent = await loginAgent(worker.email);
     const coordAgent = await loginAgent(coord.email);
@@ -114,25 +111,21 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
 
     expect((await coordAgent.get('/api/dashboard/admin')).status).toBe(403);
     expect(
-      (await coordAgent.patch(`/api/users/${coord._id}/role`).send({ role: 'ADMIN' })).status
+      (await coordAgent.patch(`/api/users/${coord.id}/role`).send({ role: 'ADMIN' })).status
     ).toBe(403);
 
     expect(
-      (await adminAgent.patch(`/api/users/${admin._id}/role`).send({ role: 'FIELD_WORKER' })).status
+      (await adminAgent.patch(`/api/users/${admin.id}/role`).send({ role: 'FIELD_WORKER' })).status
     ).toBe(403);
     expect(
-      (await adminAgent.patch(`/api/users/${admin._id}/status`).send({ accountStatus: 'INACTIVE' }))
+      (await adminAgent.patch(`/api/users/${admin.id}/status`).send({ accountStatus: 'INACTIVE' }))
         .status
     ).toBe(400);
   });
 
-  it('supports idempotent report creation, workflow validation, and rejection/resubmission', async () => {
+  it('supports idempotent report creation, workflow validation, assignments, notifications, and activity logs', async () => {
     const coord = await createApprovedUser('COORDINATOR', 'coord2@example.com');
-    const worker = await createApprovedUser(
-      'FIELD_WORKER',
-      'worker2@example.com',
-      coord._id.toString()
-    );
+    const worker = await createApprovedUser('FIELD_WORKER', 'worker2@example.com', coord.id);
     const workerAgent = await loginAgent(worker.email);
     const coordAgent = await loginAgent(coord.email);
 
@@ -145,7 +138,8 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
       location: 'North Gate Zone',
       priority: 'Critical',
       status: 'Submitted',
-      photoDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      photoDataUrl:
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       photoName: 'pipeline.png',
     });
     expect(create1.status).toBe(201);
@@ -170,7 +164,7 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
       (
         await workerAgent
           .patch(`/api/reports/${reportId}/status`)
-          .send({ status: 'Assigned', assignedTo: coord._id.toString() })
+          .send({ status: 'Assigned', assignedTo: coord.id })
       ).status
     ).toBe(403);
 
@@ -188,7 +182,7 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
       (
         await coordAgent
           .patch(`/api/reports/${reportId}/status`)
-          .send({ status: 'Assigned', assignedTo: coord._id.toString() })
+          .send({ status: 'Assigned', assignedTo: coord.id })
       ).status
     ).toBe(200);
     expect(
@@ -200,17 +194,41 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
         .status
     ).toBe(200);
 
-    const activitiesCount = await Activity.countDocuments({ reportId });
-    expect(activitiesCount).toBeGreaterThanOrEqual(4);
+    const db = getDb();
+    const activitiesRes = await db
+      .select({ value: count() })
+      .from(activities)
+      .where(eq(activities.reportId, reportId));
+    expect(Number(activitiesRes[0]?.value ?? 0)).toBeGreaterThanOrEqual(4);
+
+    const assignmentRows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.reportId, reportId));
+    expect(assignmentRows).toHaveLength(1);
+    expect(assignmentRows[0].assigneeId).toBe(coord.id);
+    expect(assignmentRows[0].isActive).toBe(true);
+
+    const notifRes = await workerAgent.get('/api/notifications').expect(200);
+    expect(notifRes.body.data.length).toBeGreaterThanOrEqual(3);
+    expect(notifRes.body.meta.unreadCount).toBeGreaterThanOrEqual(3);
+
+    const firstNotifId = notifRes.body.data[0]._id;
+    await workerAgent.patch(`/api/notifications/${firstNotifId}/read`).expect(200);
+    await workerAgent.patch('/api/notifications/read-all').expect(200);
+
+    const unreadAfter = await db
+      .select({ value: count() })
+      .from(notifications)
+      .where(eq(notifications.recipientId, worker.id));
+    expect(Number(unreadAfter[0]?.value ?? 0)).toBeGreaterThanOrEqual(3);
+    const notifAfter = await workerAgent.get('/api/notifications?unreadOnly=true').expect(200);
+    expect(notifAfter.body.data).toHaveLength(0);
   });
 
   it('handles offline batch sync idempotency and server-authoritative conflicts', async () => {
     const coord = await createApprovedUser('COORDINATOR', 'coord3@example.com');
-    const worker = await createApprovedUser(
-      'FIELD_WORKER',
-      'worker3@example.com',
-      coord._id.toString()
-    );
+    const worker = await createApprovedUser('FIELD_WORKER', 'worker3@example.com', coord.id);
     const workerAgent = await loginAgent(worker.email);
     const coordAgent = await loginAgent(coord.email);
 
@@ -254,7 +272,7 @@ describe('Backend API - Core Auth, RBAC, Reports & Sync', () => {
 
     await coordAgent
       .patch(`/api/reports/${serverReportId}/status`)
-      .send({ status: 'Assigned', assignedTo: coord._id.toString() });
+      .send({ status: 'Assigned', assignedTo: coord.id });
 
     const syncConflict = await workerAgent.post('/api/sync/reports').send({
       reports: [

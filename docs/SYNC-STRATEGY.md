@@ -4,7 +4,7 @@
 1. **Report Workflow Status vs. Synchronization Status**: These are stored independently.
    - Workflow Status: `Draft`, `Submitted`, `Assigned`, `In Progress`, `Resolved`, `Rejected`, `Reopened`.
    - Sync Status: `PENDING`, `SYNCING`, `SYNCED`, `FAILED`.
-2. **Idempotency via Stable UUID (`localId`)**: Every report created in the browser is assigned a `crypto.randomUUID()` before saving to IndexedDB. MongoDB enforces a unique index on `localId`.
+2. **Idempotency via Stable UUID (`localId`)**: Every report created in the browser is assigned a `crypto.randomUUID()` before saving to IndexedDB. PostgreSQL enforces a unique index (`reports_local_id_uidx`) on `reports.local_id`.
 3. **Server-Authoritative Workflow**: Field workers cannot overwrite coordinator-controlled statuses (`Assigned`, `In Progress`, `Resolved`, `Reopened`).
 
 ## 2. Synchronization Lifecycle
@@ -16,11 +16,11 @@
    - A singleton in-memory promise (`syncInFlight`) prevents concurrent synchronization runs.
 4. **Push Phase (`POST /api/sync/reports`)**:
    - Eligible queue items (`!permanentFailure`, `retryCount < maxRetries`, `nextRetryAt <= now`) are sent in a batch.
-   - Backend evaluates each item:
-     - **New `localId`**: Creates report in MongoDB (restricting initial status to `Draft` or `Submitted`), writes `SyncLog(SUCCESS)`, returns `outcome: "SYNCED"`.
-     - **Duplicate `CREATE`/`SUBMIT` retry**: Returns existing server record, writes `SyncLog(DUPLICATE_IDEMPOTENT)`, returns `outcome: "DUPLICATE_IDEMPOTENT"`. No duplicate document is created.
-     - **Conflict (`CONFLICT`)**: Triggered if the server report is already in a coordinator-controlled state or if `client.baseVersion < server.version`. Server state is preserved, `SyncLog(CONFLICT)` and `Activity(SYNC_CONFLICT)` are written, and the authoritative server record is returned to the client with an explanatory conflict message.
-     - **Eligible Update / Resubmit**: Updates `Draft` or transitions `Rejected -> Submitted` (`RESUBMIT`), increments `version`, writes `SyncLog(SUCCESS)`.
+   - Backend evaluates each item inside PostgreSQL ACID transactions:
+     - **New `localId`**: Creates report + initial `report_status_history` in PostgreSQL (restricting initial status to `Draft` or `Submitted`), writes `sync_logs(SUCCESS)` and `activities`, returns `outcome: "SYNCED"`.
+     - **Duplicate `CREATE`/`SUBMIT` retry**: Returns existing server record, writes `sync_logs(DUPLICATE_IDEMPOTENT)`, returns `outcome: "DUPLICATE_IDEMPOTENT"`. No duplicate row is created.
+     - **Conflict (`CONFLICT`)**: Triggered if the server report is already in a coordinator-controlled state or if `client.baseVersion < server.version`. Server state is preserved, `sync_logs(CONFLICT)`, `notifications(SYNC_CONFLICT)`, and `activities(SYNC_CONFLICT)` are written atomically, and the authoritative server record is returned to the client with an explanatory conflict message.
+     - **Eligible Update / Resubmit**: Updates `Draft` or transitions `Rejected -> Submitted` (`RESUBMIT`), increments `version`, records `report_status_history` when transitioning, and writes `sync_logs(SUCCESS)`.
 5. **Pull Phase (`GET /api/reports?limit=100`)**:
    - After pushing local changes, the client fetches recent authorized server reports and calls `mergeServerReports()`.
    - Any report currently waiting in the local `syncQueue` is **not** overwritten by the pull until its sync/conflict check completes.

@@ -19,7 +19,7 @@
     "src/constants/**/*",
     "src/controllers/**/*",
     "src/middleware/**/*",
-    "src/models/**/*",
+    "src/db/**/*",
     "src/repositories/**/*",
     "src/routes/*.routes.ts",
     "src/seeders/**/*",

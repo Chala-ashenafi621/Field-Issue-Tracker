@@ -1,46 +1,47 @@
 import crypto from 'crypto';
-import mongoose from 'mongoose';
-import { withOptionalTransaction } from '../config/db.js';
+import { withTransaction } from '../config/db.js';
 import {
   isValidStatusTransition,
+  type NotificationType,
   type ReportCategory,
   type ReportPriority,
   type ReportStatus,
   type UserRole,
 } from '../constants/domain.js';
-import { Report, type ReportDocument } from '../models/Report.js';
-import { reportRepository } from '../repositories/report.repository.js';
+import type { ReportRow } from '../db/schema.js';
+import { assignmentRepository } from '../repositories/assignment.repository.js';
+import { reportRepository, type ReportFilter } from '../repositories/report.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
-import { activityService } from './activity.service.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
+import { activityService } from './activity.service.js';
+import { notificationService } from './notification.service.js';
 
-function getOwnerId(report: ReportDocument): string {
-  if (typeof report.createdBy === 'object' && '_id' in report.createdBy) {
-    return report.createdBy._id.toString();
-  }
-  return String(report.createdBy);
-}
-
-function getAssignedToId(report: ReportDocument): string | null {
-  if (!report.assignedTo) return null;
-  if (typeof report.assignedTo === 'object' && '_id' in report.assignedTo) {
-    return report.assignedTo._id.toString();
-  }
-  return String(report.assignedTo);
-}
-
-async function assertCoordinatorCanAccessReport(coordinatorId: string, report: ReportDocument) {
+async function assertCoordinatorCanAccessReport(coordinatorId: string, report: ReportRow) {
   if (report.status === 'Draft') {
     throw forbidden('Draft reports are private to their creator');
   }
-  const ownerId = getOwnerId(report);
-  const assignedToId = getAssignedToId(report);
-  if (assignedToId === coordinatorId) return;
+  if (report.assignedToId === coordinatorId) return;
 
   const teamIds = await userRepository.findTeamWorkerIds(coordinatorId);
-  const inTeam = teamIds.some((id) => id.toString() === ownerId);
-  if (!inTeam) {
+  if (!teamIds.includes(report.createdById)) {
     throw forbidden('You can only access reports submitted by workers assigned to your team');
+  }
+}
+
+function getNotificationTypeForStatus(status: ReportStatus): NotificationType | null {
+  switch (status) {
+    case 'Assigned':
+      return 'REPORT_ASSIGNED';
+    case 'In Progress':
+      return 'REPORT_IN_PROGRESS';
+    case 'Resolved':
+      return 'REPORT_RESOLVED';
+    case 'Rejected':
+      return 'REPORT_REJECTED';
+    case 'Reopened':
+      return 'REPORT_REOPENED';
+    default:
+      return null;
   }
 }
 
@@ -66,14 +67,15 @@ export const reportService = {
 
     const existing = await reportRepository.findByLocalId(localId);
     if (existing) {
-      if (getOwnerId(existing) !== actor.id) {
+      if (existing.createdById !== actor.id) {
         throw conflict('Report UUID already exists for another user', undefined, 'DUPLICATE_LOCAL_ID');
       }
-      return { report: existing.toJSON(), duplicate: true };
+      const hydrated = await reportRepository.findSerializedById(existing.id);
+      return { report: hydrated!, duplicate: true };
     }
 
     const now = new Date();
-    const created = await withOptionalTransaction(async (session) => {
+    const created = await withTransaction(async (tx) => {
       const report = await reportRepository.create(
         {
           localId,
@@ -86,39 +88,37 @@ export const reportService = {
           photoDataUrl: input.photoDataUrl,
           photoName: input.photoName,
           reportedAt: input.reportedAt || now,
-          createdBy: new mongoose.Types.ObjectId(actor.id),
-          assignedTo: null,
+          createdById: actor.id,
+          assignedToId: null,
           version: 1,
           lastSyncedAt: now,
-          statusHistory: [
-            {
-              previousStatus: null,
-              newStatus: input.status,
-              changedBy: new mongoose.Types.ObjectId(actor.id),
-              changedAt: now,
-            },
-          ],
+          statusHistoryEntry: {
+            previousStatus: null,
+            newStatus: input.status,
+            changedById: actor.id,
+            changedAt: now,
+          },
         },
-        session
+        tx
       );
 
       await activityService.record(
         {
-          reportId: report._id,
+          reportId: report.id,
           actorId: actor.id,
           actorRole: actor.role,
           action: input.status === 'Submitted' ? 'REPORT_SUBMITTED' : 'REPORT_CREATED',
           description: `${input.status === 'Submitted' ? 'Submitted' : 'Saved draft'} ${input.category} report at ${input.location}`,
           metadata: { localId, status: input.status, priority: input.priority },
         },
-        session
+        tx
       );
 
       return report;
     });
 
-    const populated = await reportRepository.findById(created._id.toString());
-    return { report: (populated ?? created).toJSON(), duplicate: false };
+    const populated = await reportRepository.findSerializedById(created.id);
+    return { report: populated!, duplicate: false };
   },
 
   async listReports(
@@ -136,14 +136,12 @@ export const reportService = {
       limit: number;
     }
   ) {
-    const filter: Record<string, unknown> = {};
-    if (query.category) filter.category = query.category;
-    if (query.priority) filter.priority = query.priority;
-    if (query.assignedTo) filter.assignedTo = query.assignedTo;
-    if (query.search) {
-      const regex = new RegExp(query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [{ title: regex }, { description: regex }, { location: regex }, { localId: regex }];
-    }
+    const filter: ReportFilter = {
+      category: query.category,
+      priority: query.priority,
+      assignedTo: query.assignedTo,
+      search: query.search,
+    };
 
     if (actor.role === 'FIELD_WORKER') {
       filter.createdBy = actor.id;
@@ -154,45 +152,24 @@ export const reportService = {
       }
       const teamIds = await userRepository.findTeamWorkerIds(actor.id);
       if (query.createdBy) {
-        const allowed = teamIds.some((id) => id.toString() === query.createdBy);
-        if (!allowed) {
+        if (!teamIds.includes(query.createdBy)) {
           throw forbidden('Cannot filter by workers outside your assigned team');
         }
         filter.createdBy = query.createdBy;
       } else {
-        filter.$and = [
-          {
-            $or: [{ createdBy: { $in: teamIds } }, { assignedTo: actor.id }],
-          },
-        ];
+        filter.teamScope = { workerIds: teamIds, coordinatorId: actor.id };
       }
-      filter.status = query.status ? query.status : { $ne: 'Draft' };
+      if (query.status) {
+        filter.status = query.status;
+      } else {
+        filter.excludeDraft = true;
+      }
     } else {
       if (query.createdBy) filter.createdBy = query.createdBy;
       if (query.status) filter.status = query.status;
     }
 
-    const skip = (query.page - 1) * query.limit;
-    const sortDir = query.sortOrder === 'asc' ? 1 : -1;
-
-    const [items, total] = await Promise.all([
-      Report.find(filter)
-        .populate('createdBy', 'fullName email role assignedCoordinator')
-        .populate('assignedTo', 'fullName email role')
-        .sort({ [query.sortBy]: sortDir })
-        .skip(skip)
-        .limit(query.limit)
-        .exec(),
-      Report.countDocuments(filter).exec(),
-    ]);
-
-    return {
-      items,
-      total,
-      page: query.page,
-      limit: query.limit,
-      totalPages: Math.max(1, Math.ceil(total / query.limit)),
-    };
+    return reportRepository.list(filter, query.sortBy, query.sortOrder, query.page, query.limit);
   },
 
   async getReportById(actor: { id: string; role: UserRole }, reportId: string) {
@@ -201,15 +178,14 @@ export const reportService = {
       throw notFound('Report not found');
     }
 
-    const ownerId = getOwnerId(report);
-    if (actor.role === 'FIELD_WORKER' && ownerId !== actor.id) {
+    if (actor.role === 'FIELD_WORKER' && report.createdById !== actor.id) {
       throw forbidden('You can only view your own reports');
     }
     if (actor.role === 'COORDINATOR') {
       await assertCoordinatorCanAccessReport(actor.id, report);
     }
 
-    return report.toJSON();
+    return (await reportRepository.findSerializedById(report.id))!;
   },
 
   async updateReport(
@@ -234,8 +210,7 @@ export const reportService = {
       throw notFound('Report not found');
     }
 
-    const ownerId = getOwnerId(report);
-    if (ownerId !== actor.id && actor.role !== 'ADMIN') {
+    if (report.createdById !== actor.id && actor.role !== 'ADMIN') {
       throw forbidden('Only the report owner can edit this report');
     }
 
@@ -259,52 +234,69 @@ export const reportService = {
     }
 
     const now = new Date();
-    const updated = await withOptionalTransaction(async (session) => {
-      if (input.title) report.title = input.title;
-      if (input.category) report.category = input.category;
-      if (input.description) report.description = input.description;
-      if (input.location) report.location = input.location;
-      if (input.priority) report.priority = input.priority;
-      if (input.photoDataUrl !== undefined) report.photoDataUrl = input.photoDataUrl;
-      if (input.photoName !== undefined) report.photoName = input.photoName;
-      if (input.reportedAt) report.reportedAt = input.reportedAt;
-      report.version += 1;
-      report.lastSyncedAt = now;
+    const nextVersion = report.version + 1;
+    const nextCategory = input.category ?? report.category;
+    const nextCorrectionNote = isRejectedResubmit
+      ? input.correctionNote || 'Corrected and resubmitted by field worker'
+      : report.correctionNote;
+
+    await withTransaction(async (tx) => {
+      await reportRepository.updateById(
+        report.id,
+        {
+          ...(input.title ? { title: input.title } : {}),
+          ...(input.category ? { category: input.category } : {}),
+          ...(input.description ? { description: input.description } : {}),
+          ...(input.location ? { location: input.location } : {}),
+          ...(input.priority ? { priority: input.priority } : {}),
+          ...(input.photoDataUrl !== undefined ? { photoDataUrl: input.photoDataUrl } : {}),
+          ...(input.photoName !== undefined ? { photoName: input.photoName } : {}),
+          ...(input.reportedAt ? { reportedAt: input.reportedAt } : {}),
+          version: nextVersion,
+          lastSyncedAt: now,
+          ...(isRejectedResubmit
+            ? {
+                status: 'Submitted',
+                correctionNote: nextCorrectionNote,
+              }
+            : {}),
+        },
+        tx
+      );
 
       if (isRejectedResubmit) {
-        const previousStatus = report.status;
-        report.status = 'Submitted';
-        report.correctionNote = input.correctionNote || 'Corrected and resubmitted by field worker';
-        report.statusHistory.push({
-          previousStatus,
-          newStatus: 'Submitted',
-          changedBy: new mongoose.Types.ObjectId(actor.id),
-          reason: report.correctionNote,
-          changedAt: now,
-        });
+        await reportRepository.addStatusHistoryEntry(
+          {
+            reportId: report.id,
+            previousStatus: report.status,
+            newStatus: 'Submitted',
+            changedById: actor.id,
+            reason: nextCorrectionNote ?? undefined,
+            changedAt: now,
+          },
+          tx
+        );
       }
-
-      await report.save(session ? { session } : undefined);
 
       await activityService.record(
         {
-          reportId: report._id,
+          reportId: report.id,
           actorId: actor.id,
           actorRole: actor.role,
           action: isRejectedResubmit ? 'REPORT_RESUBMITTED' : 'REPORT_EDITED',
           description: isRejectedResubmit
-            ? `Corrected and resubmitted rejected report (${report.category})`
-            : `Updated draft report (${report.category})`,
-          metadata: { version: report.version, status: report.status },
+            ? `Corrected and resubmitted rejected report (${nextCategory})`
+            : `Updated draft report (${nextCategory})`,
+          metadata: {
+            version: nextVersion,
+            status: isRejectedResubmit ? 'Submitted' : report.status,
+          },
         },
-        session
+        tx
       );
-
-      return report;
     });
 
-    const refreshed = await reportRepository.findById(updated._id.toString());
-    return (refreshed ?? updated).toJSON();
+    return (await reportRepository.findSerializedById(report.id))!;
   },
 
   async updateReportStatus(
@@ -334,7 +326,6 @@ export const reportService = {
       );
     }
 
-    const ownerId = getOwnerId(report);
     const fromStatus = report.status;
     const toStatus = input.status;
 
@@ -347,13 +338,13 @@ export const reportService = {
     }
 
     if (toStatus === 'Submitted') {
-      if (ownerId !== actor.id) {
+      if (report.createdById !== actor.id) {
         throw forbidden('Only the report creator can submit or resubmit their report');
       }
-    } else {
-      if (actor.role !== 'COORDINATOR' && actor.role !== 'ADMIN') {
-        throw forbidden('Only coordinators or administrators can perform workflow reviews and status updates');
-      }
+    } else if (actor.role !== 'COORDINATOR' && actor.role !== 'ADMIN') {
+      throw forbidden(
+        'Only coordinators or administrators can perform workflow reviews and status updates'
+      );
     }
 
     if (toStatus === 'Assigned') {
@@ -367,36 +358,70 @@ export const reportService = {
       if (assignee.role !== 'COORDINATOR' && assignee.role !== 'ADMIN') {
         throw badRequest('Reports can only be assigned to an approved coordinator or administrator');
       }
-      if (actor.role === 'COORDINATOR' && assignee._id.toString() !== actor.id) {
-        throw forbidden('Coordinators can only assign team reports to themselves; Administrators handle cross-coordinator transfers');
+      if (actor.role === 'COORDINATOR' && assignee.id !== actor.id) {
+        throw forbidden(
+          'Coordinators can only assign team reports to themselves; Administrators handle cross-coordinator transfers'
+        );
       }
     }
 
     const now = new Date();
-    const updated = await withOptionalTransaction(async (session) => {
-      report.status = toStatus;
-      report.version += 1;
-      report.lastSyncedAt = now;
+    const nextVersion = report.version + 1;
+
+    await withTransaction(async (tx) => {
+      await reportRepository.updateById(
+        report.id,
+        {
+          status: toStatus,
+          version: nextVersion,
+          lastSyncedAt: now,
+          ...(toStatus === 'Assigned' && input.assignedTo
+            ? { assignedToId: input.assignedTo }
+            : {}),
+          ...(toStatus === 'Rejected' ? { rejectionReason: input.reason ?? null } : {}),
+          ...(toStatus === 'Reopened' ? { reopenReason: input.reason ?? null } : {}),
+        },
+        tx
+      );
+
+      await reportRepository.addStatusHistoryEntry(
+        {
+          reportId: report.id,
+          previousStatus: fromStatus,
+          newStatus: toStatus,
+          changedById: actor.id,
+          reason: input.reason,
+          changedAt: now,
+        },
+        tx
+      );
 
       if (toStatus === 'Assigned' && input.assignedTo) {
-        report.assignedTo = new mongoose.Types.ObjectId(input.assignedTo);
-      }
-      if (toStatus === 'Rejected') {
-        report.rejectionReason = input.reason;
-      }
-      if (toStatus === 'Reopened') {
-        report.reopenReason = input.reason;
+        await assignmentRepository.recordReportAssignment(
+          {
+            reportId: report.id,
+            assigneeId: input.assignedTo,
+            assignedById: actor.id,
+            reason: input.reason,
+          },
+          tx
+        );
       }
 
-      report.statusHistory.push({
-        previousStatus: fromStatus,
-        newStatus: toStatus,
-        changedBy: new mongoose.Types.ObjectId(actor.id),
-        reason: input.reason,
-        changedAt: now,
-      });
-
-      await report.save(session ? { session } : undefined);
+      const notifType = getNotificationTypeForStatus(toStatus);
+      if (notifType && report.createdById !== actor.id) {
+        await notificationService.create(
+          {
+            recipientId: report.createdById,
+            reportId: report.id,
+            actorId: actor.id,
+            type: notifType,
+            title: `Report ${toStatus}`,
+            message: `${report.title} moved from ${fromStatus} to ${toStatus}${input.reason ? `: ${input.reason}` : ''}`,
+          },
+          tx
+        );
+      }
 
       let action:
         | 'REPORT_SUBMITTED'
@@ -416,7 +441,7 @@ export const reportService = {
 
       await activityService.record(
         {
-          reportId: report._id,
+          reportId: report.id,
           actorId: actor.id,
           actorRole: actor.role,
           action,
@@ -428,14 +453,11 @@ export const reportService = {
             reason: input.reason,
           },
         },
-        session
+        tx
       );
-
-      return report;
     });
 
-    const refreshed = await reportRepository.findById(updated._id.toString());
-    return (refreshed ?? updated).toJSON();
+    return (await reportRepository.findSerializedById(report.id))!;
   },
 
   async deleteReport(actor: { id: string; role: UserRole }, reportId: string) {
@@ -444,8 +466,7 @@ export const reportService = {
       throw notFound('Report not found');
     }
 
-    const ownerId = getOwnerId(report);
-    if (ownerId !== actor.id && actor.role !== 'ADMIN') {
+    if (report.createdById !== actor.id && actor.role !== 'ADMIN') {
       throw forbidden('You do not have permission to delete this report');
     }
 
@@ -453,19 +474,19 @@ export const reportService = {
       throw badRequest('Only Draft reports can be deleted');
     }
 
-    await withOptionalTransaction(async (session) => {
+    await withTransaction(async (tx) => {
       await activityService.record(
         {
-          reportId: report._id,
+          reportId: report.id,
           actorId: actor.id,
           actorRole: actor.role,
           action: 'REPORT_DELETED',
           description: `Deleted draft report (${report.category} at ${report.location})`,
           metadata: { localId: report.localId },
         },
-        session
+        tx
       );
-      await reportRepository.deleteById(reportId, session);
+      await reportRepository.deleteById(reportId, tx);
     });
   },
 };

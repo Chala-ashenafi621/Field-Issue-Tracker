@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { ACCOUNT_STATUSES, ROLES } from '../constants/domain.js';
 
-const objectIdRegex = /^[a-f\d]{24}$/i;
-
 export const createUserSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   email: z.string().trim().email().max(254),
@@ -15,10 +13,7 @@ export const createUserSchema = z.object({
     .regex(/[0-9]/, 'Password must include at least one number'),
   role: z.enum(ROLES),
   accountStatus: z.enum(ACCOUNT_STATUSES).optional().default('APPROVED'),
-  assignedCoordinatorId: z
-    .string()
-    .regex(objectIdRegex, 'Invalid coordinator ID')
-    .optional(),
+  assignedCoordinatorId: z.string().uuid('Invalid coordinator ID').optional(),
 });
 
 export const updateUserSchema = z.object({
@@ -49,14 +44,14 @@ export const updateUserRoleSchema = z.object({
 });
 
 export const assignCoordinatorSchema = z.object({
-  coordinatorId: z.string().regex(objectIdRegex, 'Valid Coordinator ID is required'),
+  coordinatorId: z.string().uuid('Valid Coordinator ID is required'),
   reason: z.string().trim().max(500).optional(),
 });
 
 export const listUsersQuerySchema = z.object({
   role: z.enum(ROLES).optional(),
   accountStatus: z.enum(ACCOUNT_STATUSES).optional(),
-  assignedCoordinator: z.string().regex(objectIdRegex).optional(),
+  assignedCoordinator: z.string().uuid().optional(),
   search: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),

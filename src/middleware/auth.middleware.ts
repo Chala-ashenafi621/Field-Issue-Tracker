@@ -54,7 +54,7 @@ export async function requireAuth(
     }
 
     req.user = {
-      id: user._id.toString(),
+      id: user.id,
       email: user.email,
       fullName: user.fullName,
       role: user.role,
@@ -63,7 +63,10 @@ export async function requireAuth(
 
     next();
   } catch (err) {
-    if (err instanceof Error && (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError')) {
+    if (
+      err instanceof Error &&
+      (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError')
+    ) {
       next(unauthorized('Invalid or expired authentication token'));
       return;
     }

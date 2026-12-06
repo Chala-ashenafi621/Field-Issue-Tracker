@@ -11,14 +11,40 @@ import activityRoutes from './routes/activity.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import healthRoutes from './routes/health.routes.js';
+import notificationRoutes from './routes/notification.routes.js';
 import reportRoutes from './routes/report.routes.js';
 import syncRoutes from './routes/sync.routes.js';
 import userRoutes from './routes/user.routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function buildAllowedOrigins(): Set<string> {
+  const origins = new Set<string>(
+    env.corsOrigin
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean)
+  );
+  if (env.appBaseUrl) {
+    origins.add(env.appBaseUrl.replace(/\/$/, ''));
+  }
+  for (const vercelHost of [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ]) {
+    if (vercelHost && vercelHost.trim()) {
+      origins.add(`https://${vercelHost.trim().replace(/^https?:\/\//, '')}`);
+    }
+  }
+  return origins;
+}
+
 export function createApp() {
   const app = express();
+  const allowedOrigins = buildAllowedOrigins();
+
+  app.set('trust proxy', 1);
 
   app.use(
     helmet({
@@ -27,7 +53,13 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.corsOrigin.split(',').map((o) => o.trim()),
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     })
   );
@@ -40,6 +72,7 @@ export function createApp() {
   app.use('/api/reports', reportRoutes);
   app.use('/api/sync', syncRoutes);
   app.use('/api/activities', activityRoutes);
+  app.use('/api/notifications', notificationRoutes);
   app.use('/api/dashboard', dashboardRoutes);
 
   app.use('/api', notFoundHandler);

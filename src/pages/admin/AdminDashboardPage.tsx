@@ -91,7 +91,7 @@ export function AdminDashboardPage() {
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Data status:{' '}
                 {data && connectivity === 'online'
-                  ? 'Live MongoDB Server Metrics'
+                  ? 'Live PostgreSQL Server Metrics'
                   : 'Offline Cached Fallback (connect to backend for full system telemetry)'}
               </p>
             </div>

@@ -37,6 +37,40 @@ export type ReportStatus = (typeof REPORT_STATUSES)[number];
 export const SYNC_STATUSES = ['PENDING', 'SYNCING', 'SYNCED', 'FAILED'] as const;
 export type SyncStatus = (typeof SYNC_STATUSES)[number];
 
+export const SYNC_OPERATIONS = [
+  'CREATE',
+  'UPDATE',
+  'SUBMIT',
+  'RESUBMIT',
+  'CONFLICT_CHECK',
+] as const;
+export type SyncOperation = (typeof SYNC_OPERATIONS)[number];
+
+export const SYNC_RESULTS = [
+  'SUCCESS',
+  'FAILED',
+  'CONFLICT',
+  'DUPLICATE_IDEMPOTENT',
+] as const;
+export type SyncResult = (typeof SYNC_RESULTS)[number];
+
+export const ASSIGNMENT_TYPES = ['REPORT_ASSIGNMENT', 'WORKER_COORDINATOR'] as const;
+export type AssignmentType = (typeof ASSIGNMENT_TYPES)[number];
+
+export const NOTIFICATION_TYPES = [
+  'REPORT_ASSIGNED',
+  'REPORT_IN_PROGRESS',
+  'REPORT_RESOLVED',
+  'REPORT_REJECTED',
+  'REPORT_REOPENED',
+  'SYNC_CONFLICT',
+  'ACCOUNT_APPROVED',
+  'ACCOUNT_REJECTED',
+  'ACCOUNT_SUSPENDED',
+  'WORKER_TRANSFERRED',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
 export const ACTIVITY_ACTIONS = [
   'USER_REGISTERED',
   'USER_LOGGED_IN',

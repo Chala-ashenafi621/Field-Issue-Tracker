@@ -151,7 +151,7 @@ export function CoordinatorDashboardPage() {
                 Team Management & Infrastructure Dispatch
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Source: {isLive ? 'Live MongoDB Team Scope' : 'Cached Read-Only Offline Snapshot'}
+                Source: {isLive ? 'Live PostgreSQL Team Scope' : 'Cached Read-Only Offline Snapshot'}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

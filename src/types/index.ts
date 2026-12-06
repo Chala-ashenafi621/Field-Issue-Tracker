@@ -159,12 +159,26 @@ export interface SyncLogEntry {
   timestamp: string;
 }
 
+export interface NotificationRecord {
+  _id: string;
+  recipientId: string;
+  reportId?: string | null;
+  actorId?: string | null;
+  type: string;
+  title: string;
+  message: string;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}
+
 export interface ApiEnvelope<T> {
   success: boolean;
   data: T;
   message?: string;
   meta?: {
     total?: number;
+    unreadCount?: number;
     page?: number;
     limit?: number;
     totalPages?: number;

@@ -5,8 +5,6 @@ import {
   REPORT_STATUSES,
 } from '../constants/domain.js';
 
-const objectIdRegex = /^[a-f\d]{24}$/i;
-
 const photoDataUrlSchema = z
   .string()
   .max(450000, 'Compressed photo must be under 450KB')
@@ -42,7 +40,7 @@ export const updateReportSchema = z.object({
 export const updateReportStatusSchema = z
   .object({
     status: z.enum(REPORT_STATUSES),
-    assignedTo: z.string().regex(objectIdRegex, 'Invalid coordinator ID').optional(),
+    assignedTo: z.string().uuid('Invalid coordinator ID').optional(),
     reason: z.string().trim().max(500).optional(),
     version: z.coerce.number().int().min(1).optional(),
   })
@@ -74,8 +72,8 @@ export const listReportsQuerySchema = z.object({
   status: z.enum(REPORT_STATUSES).optional(),
   category: z.enum(REPORT_CATEGORIES).optional(),
   priority: z.enum(REPORT_PRIORITIES).optional(),
-  assignedTo: z.string().regex(objectIdRegex).optional(),
-  createdBy: z.string().regex(objectIdRegex).optional(),
+  assignedTo: z.string().uuid().optional(),
+  createdBy: z.string().uuid().optional(),
   search: z.string().trim().max(150).optional(),
   sortBy: z.enum(['createdAt', 'updatedAt', 'reportedAt', 'priority']).default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),

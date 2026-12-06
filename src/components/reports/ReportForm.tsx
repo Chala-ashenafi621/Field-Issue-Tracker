@@ -113,7 +113,7 @@ export function ReportForm({
             type: 'success',
             text:
               targetStatus === 'Submitted' || resubmitRejected
-                ? 'Report submitted and synchronized to MongoDB.'
+                ? 'Report submitted and synchronized to PostgreSQL.'
                 : 'Draft saved locally and synchronized.',
           });
         } else {

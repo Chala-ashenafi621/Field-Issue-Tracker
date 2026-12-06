@@ -4,6 +4,7 @@ import type {
   ActivityRecord,
   ApiEnvelope,
   ApprovedCoordinatorOption,
+  NotificationRecord,
   ReportCategory,
   ReportPriority,
   ReportRecord,
@@ -333,6 +334,27 @@ export const activitiesApi = {
   },
   async listForReport(reportId: string): Promise<ActivityRecord[]> {
     const res = await apiClient.get<ApiEnvelope<ActivityRecord[]>>(`/activities/${reportId}`);
+    return res.data.data;
+  },
+};
+
+export const notificationsApi = {
+  async list(params?: { unreadOnly?: boolean; page?: number; limit?: number }) {
+    const res = await apiClient.get<ApiEnvelope<NotificationRecord[]>>('/notifications', {
+      params,
+    });
+    return { items: res.data.data, meta: res.data.meta };
+  },
+  async markRead(id: string) {
+    const res = await apiClient.patch<ApiEnvelope<NotificationRecord>>(
+      `/notifications/${id}/read`
+    );
+    return res.data.data;
+  },
+  async markAllRead() {
+    const res = await apiClient.patch<ApiEnvelope<{ updatedCount: number }>>(
+      '/notifications/read-all'
+    );
     return res.data.data;
   },
 };

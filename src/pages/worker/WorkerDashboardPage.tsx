@@ -124,7 +124,7 @@ export function WorkerDashboardPage() {
               Data view:{' '}
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {dataSource === 'live'
-                  ? 'Live MongoDB + Local IndexedDB'
+                  ? 'Live PostgreSQL + Local IndexedDB'
                   : 'Cached Local IndexedDB (Offline-ready)'}
               </span>{' '}
               • Last sync: {formatRelativeTime(lastSyncAt)}

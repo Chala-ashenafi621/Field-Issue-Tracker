@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { userController } from '../controllers/user.controller.js';
 import { requireAuth, requirePasswordUpdated } from '../middleware/auth.middleware.js';
 import { requireRoles } from '../middleware/rbac.middleware.js';
-import { validate, validateObjectIdParam } from '../middleware/validate.middleware.js';
+import { validate, validateUuidParam } from '../middleware/validate.middleware.js';
 import {
   assignCoordinatorSchema,
   createUserSchema,
@@ -27,35 +27,35 @@ router.get(
 router.get(
   '/:id',
   requireRoles('COORDINATOR', 'ADMIN'),
-  validateObjectIdParam('id'),
+  validateUuidParam('id'),
   userController.getUserById
 );
 router.post('/', requireRoles('ADMIN'), validate(createUserSchema), userController.createUser);
 router.patch(
   '/:id',
   requireRoles('ADMIN'),
-  validateObjectIdParam('id'),
+  validateUuidParam('id'),
   validate(updateUserSchema),
   userController.updateUser
 );
 router.patch(
   '/:id/status',
   requireRoles('COORDINATOR', 'ADMIN'),
-  validateObjectIdParam('id'),
+  validateUuidParam('id'),
   validate(updateUserStatusSchema),
   userController.updateUserStatus
 );
 router.patch(
   '/:id/coordinator',
   requireRoles('ADMIN'),
-  validateObjectIdParam('id'),
+  validateUuidParam('id'),
   validate(assignCoordinatorSchema),
   userController.assignCoordinator
 );
 router.patch(
   '/:id/role',
   requireRoles('ADMIN'),
-  validateObjectIdParam('id'),
+  validateUuidParam('id'),
   validate(updateUserRoleSchema),
   userController.updateUserRole
 );

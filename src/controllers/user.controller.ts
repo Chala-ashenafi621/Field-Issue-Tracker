@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { AccountStatus, UserRole } from '../constants/domain.js';
-import { User } from '../models/User.js';
+import { userRepository } from '../repositories/user.repository.js';
 import { userService } from '../services/user.service.js';
 import { sendSuccess } from '../utils/response.js';
 
@@ -46,13 +46,7 @@ export const userController = {
         return;
       }
 
-      const assignees = await User.find({
-        role: { $in: ['COORDINATOR', 'ADMIN'] },
-        accountStatus: 'APPROVED',
-      })
-        .select('_id fullName role')
-        .sort({ fullName: 1 })
-        .exec();
+      const assignees = await userRepository.listAssignees();
       sendSuccess(res, assignees);
     } catch (err) {
       next(err);
