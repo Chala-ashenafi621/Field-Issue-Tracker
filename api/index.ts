@@ -24,7 +24,6 @@ async function ensureServerlessInitialized(): Promise<void> {
 export default async function handler(req: Request, res: Response): Promise<void> {
   try {
     await ensureServerlessInitialized();
-    app(req, res);
   } catch (err) {
     console.error('[Vercel Serverless Initialization Error]', err);
     res.status(503).json({
@@ -34,5 +33,12 @@ export default async function handler(req: Request, res: Response): Promise<void
         message: 'Database connection could not be established',
       },
     });
+    return;
   }
+
+  await new Promise<void>((resolve) => {
+    res.once('finish', resolve);
+    res.once('close', resolve);
+    app(req, res);
+  });
 }

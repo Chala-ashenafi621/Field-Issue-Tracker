@@ -117,6 +117,9 @@ export async function connectDatabase(uri?: string): Promise<AppDatabase> {
           idleTimeoutMillis: 10000,
           connectionTimeoutMillis: 10000,
         });
+        neonPool.on('error', (poolErr: Error) => {
+          console.error('[Neon Pool Error]', poolErr.message);
+        });
         poolInstance = neonPool;
         dbInstance = drizzleNeon(neonPool, { schema }) as unknown as AppDatabase;
       } else {
@@ -125,6 +128,9 @@ export async function connectDatabase(uri?: string): Promise<AppDatabase> {
           max: env.isVercel ? 5 : 10,
           idleTimeoutMillis: env.isVercel ? 10000 : 30000,
           connectionTimeoutMillis: 5000,
+        });
+        pgPool.on('error', (poolErr) => {
+          console.error('[PostgreSQL Pool Error]', poolErr.message);
         });
         poolInstance = pgPool;
         dbInstance = drizzlePg(pgPool, { schema }) as unknown as AppDatabase;
@@ -147,6 +153,19 @@ export async function connectDatabase(uri?: string): Promise<AppDatabase> {
   })();
 
   return state.connectPromise;
+}
+
+export async function pingDatabase(): Promise<boolean> {
+  const state = getState();
+  if (!state.db || state.status !== 'connected') {
+    return false;
+  }
+  try {
+    await state.db.execute(sql`SELECT 1`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function disconnectDatabase(): Promise<void> {

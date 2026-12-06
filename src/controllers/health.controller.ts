@@ -1,10 +1,18 @@
 import type { Request, Response } from 'express';
-import { getDatabaseStatus } from '../config/db.js';
+import { getDatabaseStatus, pingDatabase } from '../config/db.js';
 
 export const healthController = {
-  getHealth(_req: Request, res: Response): void {
-    const dbStatus = getDatabaseStatus();
-    const isConnected = dbStatus === 'connected';
+  async getHealth(_req: Request, res: Response): Promise<void> {
+    let dbStatus = getDatabaseStatus();
+    let isConnected = dbStatus === 'connected';
+
+    if (isConnected) {
+      const alive = await pingDatabase();
+      if (!alive) {
+        isConnected = false;
+        dbStatus = 'disconnected';
+      }
+    }
 
     res.status(isConnected ? 200 : 503).json({
       success: isConnected,

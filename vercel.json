@@ -7,13 +7,37 @@
       "maxDuration": 30
     }
   },
+  "headers": [
+    {
+      "source": "/service-worker.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.json",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json"
+        }
+      ]
+    }
+  ],
   "rewrites": [
+    {
+      "source": "/api",
+      "destination": "/api/index.ts"
+    },
     {
       "source": "/api/(.*)",
       "destination": "/api/index.ts"
     },
     {
-      "source": "/((?!api/|assets/|icons/|manifest\\.json|service-worker\\.js).*)",
+      "source": "/((?!api(?:/|$)|assets/|icons/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]
